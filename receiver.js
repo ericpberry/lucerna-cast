@@ -980,7 +980,11 @@
       lowLatencyMode: !!o.ll,
       retryParameters: { maxAttempts: o.live ? 6 : 4, baseDelay: 500, backoffFactor: 2, fuzzFactor: 0.5, timeout: 20000 }
     };
-    if (o.live) streaming.liveSync = { enabled: true, targetLatency: offset, targetLatencyTolerance: 1, maxPlaybackRate: 1.1, minPlaybackRate: 0.95, panicMode: false };
+    // D-131: Shaka measures liveSync's latency from the end of its seek range, which liveSegmentsDelay already puts
+    // 3 segments behind the live edge. A target of liveOffsetS on top of that made the player slow to 0.95x for
+    // minutes and drift out of a short live window (Lab TV, Nov 21: every live cast stalled ~80 s in, then sought to
+    // the window's start every 250 ms for 2 min). So: target the seek range's end, catch up after a stall, never slow.
+    if (o.live) streaming.liveSync = { enabled: true, targetLatency: 0, targetLatencyTolerance: 1, maxPlaybackRate: 1.1, minPlaybackRate: 1, panicMode: false };
     cfg.shakaConfig = {
       // HLS live starts 3 segments behind the live edge (R3); DASH uses its suggestedPresentationDelay.
       manifest: { defaultPresentationDelay: 0, hls: { liveSegmentsDelay: 3, ignoreManifestProgramDateTime: false } },
