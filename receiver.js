@@ -1353,8 +1353,8 @@
     setText($('lostKept'), title ? 'Your place is kept · ' + title : 'Your place is kept');
     setText($('lostTimer'), 'Trying for ' + fmt(lostForMs / 1000));
     setText($('lostHelp'), lostForMs >= T.LOST_HELP_MS
-      ? 'Open Lucerna on your phone to pick up again. It needs the same Wi-Fi as this TV.'
-      : 'Keep Lucerna open on the same Wi-Fi. It picks up again by itself.');
+      ? 'Open Web to TV on your phone to pick up again. It needs the same Wi-Fi as this TV.'
+      : 'Keep Web to TV open on the same Wi-Fi. It picks up again by itself.');
 
     // starting (R-90: one ellipsis on the screen at most; the title has none)
     show($('starting'), !!S.starting);
@@ -1364,7 +1364,7 @@
     show($('cantplay'), S.screen === 'cantplay' && !S.updateV);
     if (S.cant) {
       setText($('cpHead'), S.cant.head || 'This TV can\'t play this video\'s format');
-      setText($('cpSub'), S.cant.sub || 'Lucerna can play it on your phone instead. Choose on your phone.');
+      setText($('cpSub'), S.cant.sub || 'Your phone can play it instead. Choose on your phone.');
     }
     if (S.cant) { setText($('cpTitle'), S.cant.title); show($('cpTitle'), !!S.cant.title); setText($('cpDetail'), S.cant.detail); show($('cpDetail'), !!S.cant.detail); }
     setText($('cpTv'), S.tvName);
@@ -1718,6 +1718,18 @@
     b.addEventListener('click', click);
     return b;
   }
+  /** Add a video's tabs (Q-183, B-21): the same button, drawn as a family tab. */
+  function ttab(label, key, on, click) {
+    var b = tchip(label, key, on, click);
+    b.className = 'ttab' + (on ? ' on' : '');
+    return b;
+  }
+  /** The tab row follows the remote (Proposal 14.4): Left or Right onto a tab chooses it, no OK needed. */
+  function followTab() {
+    var a = document.activeElement, key = a && a.getAttribute('data-key');
+    if (key && key.indexOf('tab:') === 0 && !cls_has(a, 'on')) a.click();
+  }
+  function cls_has(e, c) { return (' ' + e.className + ' ').indexOf(' ' + c + ' ') >= 0; }
 
   function openPanel(kind, tile) {
     // D-103: one video's bar opens Add a video too (choosing one makes two tiles).
@@ -1757,6 +1769,7 @@
       // Left and Right stay in their row (tabs, pictures, cards or chips); Up and Down change rows.
       var cur = document.activeElement, cr = cur.getBoundingClientRect(), cy = cr.top + cr.height / 2;
       moveFocus(k, panelButtons().filter(function (b) { var r = b.getBoundingClientRect(); return r.top <= cy && r.bottom >= cy; }));
+      followTab();
     } else if (k === 'up' || k === 'down') moveFocus(k, panelButtons());
     if (S.panel && S.panel.kind === 'layout') sizeRow();
   }
@@ -1813,7 +1826,7 @@
       setText($('tpTitle'), 'Add a video');
       setText($('tpSub'), 'Found on your phone, by tab');
       [['found', 'Found'], ['queue', 'Queue'], ['bookmarks', 'Bookmarks']].forEach(function (tb) {
-        tabs.appendChild(tchip(tb[1], 'tab:' + tb[0], p.tab === tb[0], function () { p.tab = tb[0]; p.page = null; renderPanel(); focusFirst([tabs.querySelector('[data-key="tab:' + tb[0] + '"]')]); }));
+        tabs.appendChild(ttab(tb[1], 'tab:' + tb[0], p.tab === tb[0], function () { p.tab = tb[0]; p.page = null; renderPanel(); focusFirst([tabs.querySelector('[data-key="tab:' + tb[0] + '"]')]); }));
       });
       var c = S.catalog;
       // D-102: an opened bookmark (p.page, its entry id): its page's videos, once the phone has found them.
