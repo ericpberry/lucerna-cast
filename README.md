@@ -8,4 +8,4 @@ The page loads only Google's Cast receiver library and its own files: no analyti
 
 Fonts: Bricolage Grotesque, Instrument Sans, and IBM Plex Mono, under the SIL Open Font License (texts in fonts/).
 
-Published from Web to TV's source (commit 3f7625c); changes made here are overwritten.
+Published from Web to TV's source (commit 62cc084); changes made here are overwritten.
