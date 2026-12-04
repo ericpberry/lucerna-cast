@@ -4,28 +4,21 @@
    Old-firmware rules (R8, Spool D-134/D-135): no :has(), touch selectors always scoped (body.touch-ui nav.hub),
    never a bare .touch class. Text sizes follow the phone's TV text size (--scale, C8); body.still (reduced motion)
    turns every transition and animation off. No text is smaller than 18px at 960 x 540 (times --scale) so it reads
-   across a room (R-53; receiver/test/states.spec.js checks every state). */
-@font-face { font-family: "Bricolage Grotesque"; src: url("fonts/bricolage_grotesque.woff2") format("woff2"); font-weight: 200 800; font-stretch: 75% 100%; }
-@font-face { font-family: "Instrument Sans"; src: url("fonts/instrument_sans.woff2") format("woff2"); font-weight: 400 700; font-stretch: 75% 100%; }
-@font-face { font-family: "IBM Plex Mono"; src: url("fonts/ibm_plex_mono_regular.woff2") format("woff2"); font-weight: 400; }
-@font-face { font-family: "IBM Plex Mono"; src: url("fonts/ibm_plex_mono_medium.woff2") format("woff2"); font-weight: 500; }
+   across a room (R-53; receiver/test/states.spec.js checks every state).
+   On the family's TV page kit since stage 4 (D-144): kit/kit.css, loaded first, holds the fonts (woff2, with their
+   OFL texts), the family's dark greys (--ground, --surface, --raised, --rule, --control, --ink, --secondary,
+   --tertiary), the type families, --scale, the stage (--W, --H, #stage), the base rules and the idle footer
+   (.vk-foot); this file sets the app's colour (--accent is the disc's amber) and everything that is Web to TV's own. */
 
 :root {
-  --tv-ground: #111317; --surface: #17191E; --raised: #22252B; --rule: #34373E; --control: #6B717B;
-  --ink: #F2F2F0; --secondary: #9EA1A8; --tertiary: #CCCED0; --bright-mono: #E4E5E7; --quiet-mono: #8D9098;
+  --bright-mono: #E4E5E7; --quiet-mono: #8D9098;
   --lamp: #FFB83F; --on-lamp: #111317; --soft-lamp: #322A1D; --live: #FF5A4E; --arc-track: #4A4E57;
-  --display: "Bricolage Grotesque", sans-serif;
-  --body: "Instrument Sans", sans-serif;
-  --mono: "IBM Plex Mono", monospace;
-  --scale: 1;            /* TV text size from the phone, 0.75 to 1.5 (C8) */
-  --W: 960px; --H: 540px; /* the design stage; 1024 x 600 on touch displays */
-  --sub-scale: 1;        /* subtitle size from the phone (S2) */
+  --accent: var(--lamp); --on-accent: var(--on-lamp);   /* the kit's app colour */
+  --sub-scale: 1;        /* subtitle size from the phone (S2); --scale, the TV text size (C8), is the kit's */
 }
-* { box-sizing: border-box; }
-html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: var(--tv-ground); color: var(--ink); font-family: var(--body); }
-body:focus { outline: none; }
+/* The video stays full-bleed under the stage (FAMILY-LESSONS 1b): the stage itself is clear. */
+#stage { background: transparent; }
 body.tiles-on, body.screen-play { background: #000; }
-[hidden] { display: none !important; }
 button { font: inherit; color: inherit; border: none; background: none; padding: 0; margin: 0; cursor: pointer; -webkit-appearance: none; appearance: none; }
 button:focus { outline: none; }
 .mono { font-family: var(--mono); font-weight: 500; }
@@ -39,7 +32,6 @@ body.fresh #vwrap { visibility: hidden; }
 video::cue { font-family: var(--body); font-size: calc(30px * var(--sub-scale)); color: #fff; background: rgba(0, 0, 0, 0.72); }
 body.sub-plain video::cue { background: transparent; text-shadow: 0 0 4px #000, 0 0 2px #000; }
 
-#stage { position: absolute; left: 0; top: 0; width: var(--W); height: var(--H); transform-origin: 0 0; overflow: hidden; }
 .screen { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
 .dim { position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
 
@@ -71,7 +63,7 @@ body.sub-plain video::cue { background: transparent; text-shadow: 0 0 4px #000, 
 /* D-101 (option D): on the TV, where the D-pad is is amber (a ring hugging the edge, a thin dark edge outside it); what's
    chosen is white. */
 /* B-16 (the family's TV focus rule): where the remote is, a 3 px amber ring held off by a 2 px gap in the page colour. */
-:root { --cursor: 0 0 0 2px var(--tv-ground), 0 0 0 5px var(--lamp); }
+:root { --cursor: 0 0 0 2px var(--ground), 0 0 0 5px var(--lamp); }
 .btn.big:focus { box-shadow: var(--cursor); transform: scale(1.04); }
 .thumb { position: relative; overflow: hidden; border-radius: 10px; background: #2A2D33; }
 .thumb img { position: absolute; left: 0; top: 0; width: 100%; height: 100%; object-fit: cover; }
@@ -79,15 +71,15 @@ body.sub-plain video::cue { background: transparent; text-shadow: 0 0 4px #000, 
 .meta { font-size: calc(18px * var(--scale)); color: var(--secondary); }
 
 /* ---- TvIdle ------------------------------------------------------------------------------------------------------- */
-.idle { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; background: var(--tv-ground); }
+.idle { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px; background: var(--ground); }
 .idle .glow { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: radial-gradient(ellipse 560px 230px at 350px 246px, rgba(255, 184, 63, 0.10) 0%, rgba(255, 184, 63, 0) 70%); }
 .idle .brand { position: relative; display: flex; align-items: center; gap: 18px; height: 72px; }
 /* The Vedi wordmark as given (brand-studio B-10): 4.662 x its height; the disc at 64 px. */
 .idle .wordmark { height: 68px; width: 317px; }
 .idle .hint { position: relative; margin: 0; font-size: calc(22px * var(--scale)); color: var(--tertiary); }
-.idle .foot { position: absolute; bottom: 32px; left: 48px; right: 48px; display: flex; justify-content: space-between; font: 500 calc(18px * var(--scale)) var(--mono); color: var(--quiet-mono); }
-/* R-94: without the TV's name the privacy line sits centred, not alone at the right. */
-.idle .foot.solo { justify-content: center; }
+/* ui-tv-idle-footer: the kit's footer (.vk-foot, which began as this one: the TV's name left, the privacy line right; R-94:
+   centred alone without a name), in this page's quieter mono grey. */
+.idle .vk-foot { color: var(--quiet-mono); }
 
 /* ---- single video title overlay (fades) ------------------------------------------------------------------------- */
 .ov { opacity: 0; transition: opacity 0.4s ease; pointer-events: none; position: absolute; left: 0; top: 0; right: 0; bottom: 0; }
@@ -186,7 +178,6 @@ body.ov-hidden .tile .info { opacity: 0; }
 .bar-grp.right { right: 0; }
 .bar-icon { position: relative; flex: none; width: 36px; height: 36px; padding: 0; border-radius: 50%; background: rgba(242, 242, 240, 0.10); color: var(--ink);
   display: inline-flex; align-items: center; justify-content: center; transition: background 0.15s ease, color 0.15s ease; }
-#barJump .live-dot { fill: var(--live); stroke: none; }   /* Jump to live: the live dot, then to the edge (red: live only) */
 .bar-icon.big { width: 50px; height: 50px; background: rgba(242, 242, 240, 0.16); }
 .bar-icon svg { width: 20px; height: 20px; }
 .bar-icon.big svg { width: 24px; height: 24px; }
@@ -270,7 +261,7 @@ body.bar-open .tile.video .status { display: none; }   /* the bar shows the time
 .phonelost .corner-meta { bottom: 36px; }
 
 /* ---- TvCantPlay and "Update Lucerna on your phone" ----------------------------------------------------------------- */
-.message { background: var(--tv-ground); display: flex; align-items: center; padding: 0 96px; }
+.message { background: var(--ground); display: flex; align-items: center; padding: 0 96px; }
 .message .msg { display: flex; flex-direction: column; gap: 18px; max-width: 700px; align-items: flex-start; }
 .icon-tile { width: 56px; height: 56px; border-radius: 16px; background: var(--raised); color: var(--secondary); display: flex; align-items: center; justify-content: center; }
 .message .h { font-family: var(--display); font-weight: 700; font-size: calc(34px * var(--scale)); line-height: calc(40px * var(--scale)); letter-spacing: -0.4px; }
@@ -281,7 +272,7 @@ body.bar-open .tile.video .status { display: none; }   /* the bar shows the time
 .foot-left { position: absolute; left: 96px; bottom: 34px; font: 500 calc(18px * var(--scale)) var(--mono); color: var(--quiet-mono); }
 
 /* ---- TvEnd ------------------------------------------------------------------------------------------------------- */
-.endboard { background: var(--tv-ground); padding: 56px 64px; display: grid; grid-template-columns: 1fr 340px; gap: 56px; align-items: center; }
+.endboard { background: var(--ground); padding: 56px 64px; display: grid; grid-template-columns: 1fr 340px; gap: 56px; align-items: center; }
 .endboard .left { display: flex; flex-direction: column; gap: 18px; align-items: flex-start; }
 .endboard .mark-small { width: 44px; height: 44px; border-radius: 11px; }
 .endboard .h { font-family: var(--display); font-weight: 700; font-size: calc(40px * var(--scale)); line-height: calc(44px * var(--scale)); letter-spacing: -0.6px; }
@@ -312,9 +303,10 @@ body.touch-ui nav.hub .hub-live { box-shadow: inset 0 0 0 1.5px var(--live); col
 body.touch-ui nav.hub .hub-transport { position: absolute; left: 0; right: 0; bottom: 32px; display: flex; justify-content: center; align-items: center; gap: 40px; }
 body.touch-ui nav.hub .hub-round { width: 72px; height: 72px; border-radius: 50%; background: rgba(23, 25, 30, 0.92); color: var(--ink); display: inline-flex; align-items: center; justify-content: center; }
 body.touch-ui nav.hub .hub-play { width: 88px; height: 88px; background: var(--lamp); color: var(--on-lamp); }
-body.touch-ui nav.hub .hub-play .i-play { display: none; }
-body.touch-ui nav.hub.is-paused .hub-play .i-play { display: block; }
-body.touch-ui nav.hub.is-paused .hub-play .i-pause { display: none; }
+/* The round buttons' icons are the kit's (data-vk-icon: .vk-i-play, .vk-i-pause). */
+body.touch-ui nav.hub .hub-play .vk-i-play { display: none; }
+body.touch-ui nav.hub.is-paused .hub-play .vk-i-play { display: block; }
+body.touch-ui nav.hub.is-paused .hub-play .vk-i-pause { display: none; }
 body.touch-ui nav.hub .hub-count { position: absolute; right: 32px; bottom: 52px; font-size: calc(18px * var(--scale)); color: var(--secondary); }
 body.touch-ui nav.hub .hub-btn:focus, body.touch-ui nav.hub .hub-round:focus { box-shadow: 0 0 0 3px var(--lamp); }
 body.touch-ui nav.hub .hub-live:focus { box-shadow: inset 0 0 0 1.5px var(--live), 0 0 0 3px var(--lamp); }

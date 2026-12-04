@@ -1,6 +1,13 @@
-// From bobbin@2004efc:receiver/receiver.js, adapted: Lucerna's TV page (SPEC.md R1 to R9). Cast handling patterns
-// (fit() stage, want/ended by item id, 2 s finish hold, last-sender rule, key throttle, touch from capabilities) also
-// in spool@894e264:receiver/receiver.js; the playback, tiles, snapshots, states and protocol are Lucerna's own.
+// Web to TV's TV page (SPEC.md R1 to R9), on the family's TV page kit since stage 4 of the family pass (D-144): the
+// kit (family/cast/receiver/kit.js, published beside this page as kit/kit.js, VediKit.start) owns the Cast plumbing
+// every family page shares, and was drawn from this page: CAF's start and options, the last-sender rule (D-120), the
+// envelope (hello's TV name, ping and pong, the 5 s heartbeat), the lost phone (15 s of silence, or it dropped off the
+// session), touch from the device's capabilities and the 960 x 540 / 1024 x 600 stage (fit()), the remote's key names,
+// one action per press at most every 0.7 s. This page keeps its own: the messages (messages.js, numbered with seq by
+// the kit's outgoing hook), the video player (the LOAD interceptor, Shaka's settings, errors, live streams and their
+// stall recovery, the finish hold that also holds a live stream's IDLE for the reconnecting banner), tiles, snapshots,
+// the control bar, the screens and their words, and the 5-minute rest (R-67). Earlier provenance: bobbin@2004efc and
+// spool@894e264 receiver.js (the patterns the kit now carries).
 //
 // Messages on urn:x-cast:app.lucerna, parsed and encoded by messages.js (mirror of core/cast/TvMessages.kt):
 //   phone → TV  hello item tiles snap snapUrl status queue end ping pong
@@ -19,19 +26,27 @@
   var DEBUG = params.get('debug') === '1';
   var body = document.body;
   function $(id) { return document.getElementById(id); }
+  /** The family's TV page kit (VediKit.start below); null until it starts. */
+  var kit = null;
+  var KT = window.VediKit.T;
 
-  /** Timings (FAMILY-LESSONS § 5 Timings; SPEC C4, R3, R4, Q3). */
+  /**
+   * Timings (FAMILY-LESSONS § 5 Timings; SPEC C4, R3, R4, Q3). The heartbeat (5 s), the lost phone (15 s) and the key
+   * throttle (0.7 s) are the kit's (VediKit.T); the finish hold and the rest start from the kit's values.
+   */
   var T = {
-    HEARTBEAT_MS: 5000, PHONE_LOST_MS: 15000, STATE_MS: 5000, FINISH_HOLD_MS: 2000, KEY_THROTTLE_MS: 700,
+    STATE_MS: 5000, FINISH_HOLD_MS: KT.FINISH_HOLD_MS,
     STARTING_TIMEOUT_MS: 30000, STALL_RECOVER_MS: 10000, OVERLAY_MS: 6000, HUB_HIDE_MS: 5000, BUFFER_SHOW_MS: 400,
     UP_NEXT_S: 15, SNAP_FAILS: 2, SNIFF_MS: 2500,
     // R-67: End, Paused and PhoneLost give way to the idle screen after 5 min (a shared TV is a public screen, and
     // a still board is a burn-in risk). PhoneLost waits out the whole window first: it is still reconnecting.
-    REST_MS: 300000,
+    REST_MS: KT.REST_MS,
     // R-89: after a minute of "Trying for", the board says what to do on the phone.
     LOST_HELP_MS: 60000,
     // R-8, R-64: the same "behind live" words on every TV surface (tv/…/ui/ControlsScreen.kt mirrors this).
     AT_LIVE_S: 1.5,
+    // D-140: this far past its place at live, one video's bar shows Skip to live (TvSessionHost.BEHIND_LIVE_MS).
+    BEHIND_LIVE_S: 3,
     // m7: the most of the player's own delay counted as its place at live (CastController.MAX_LIVE_BASELINE_S).
     MAX_LIVE_BASE_S: 45
   };
@@ -40,10 +55,8 @@
   var S = {
     hello: M.decode({ type: 'hello' }),
     helloSeen: false,
-    phone: null,            // sender id that last spoke (D-120); until then, every sender
-    lastHeard: 0,
-    everHeard: false,
-    lostSince: 0,           // phone lost since (ms), 0 = not lost
+    heardOnce: false,       // C4: a phone has spoken since this page (re)loaded
+    lostSince: 0,           // phone lost since (ms), 0 = not lost: the kit's, mirrored by onPhoneLost (a preview sets it)
     items: {},              // item messages by id
     itemOrder: [],
     playingId: null,        // customData.itemId of what the player started (D-113)
@@ -71,9 +84,8 @@
     hubUntil: 0,
     pausedLocally: false,
     hidden: false,
-    touch: false,
-    seq: 0,
-    sent: [],
+    touch: false,           // a touch display (the kit's, from the device's capabilities)
+    seq: 0,                 // the last seq this page numbered (outgoing)
     lastStateKey: '',
     bufferingSince: 0,
     playStartedAt: 0,
@@ -81,7 +93,6 @@
     recoveries: 0,
     errorKey: '',
     tvName: '',
-    lastKeyAt: 0,
     upNextShownFor: null,
     pausedSince: 0,         // R-67: when the current pause began (0 = not paused)
     liveBase: null,         // m7: the player's own delay at live (s), least reported while playing since this LOAD
@@ -95,6 +106,9 @@
     aspects: {},            // itemId -> width / height as this page saw it
     okHold: null            // a long press of OK on a tile opens its menu
   };
+
+  /** The sender that last spoke (D-120) is the kit's. */
+  Object.defineProperty(S, 'phone', { enumerable: true, get: function () { return kit ? kit.S.phone : null; } });
 
   var context = null;
   var player = null;
@@ -114,6 +128,10 @@
     if (h > 0 || hours) return h + ':' + pad2(m) + ':' + pad2(s);
     return m + ':' + pad2(s);
   }
+  // ui-tv-time-format (D-140, D-143): what is left, with a real minus sign ("−48:10"), as the phone's player and the
+  // TV app write it; and both times in one label ("4:12 · −48:10") where there is no line to put them at the ends of.
+  function timeLeft(pos, dur) { return '−' + fmt(Math.max(0, (dur || 0) - (pos || 0))); }
+  function playedAndLeft(pos, dur) { return fmt(pos, dur >= 3600) + ' · ' + timeLeft(pos, dur); }
   function isPrivateHost(url) {
     try {
       var h = new URL(url, location.href).hostname;
@@ -121,27 +139,23 @@
     } catch (e) { return false; }
   }
 
-  // ---- the stage (Bobbin's fit()): 960 x 540 design, 1024 x 600 on touch displays ---------------------------------------
-  var stage = $('stage');
+  // ---- the stage: the kit's fit() (960 x 540 design, 1024 x 600 on touch displays); the page keeps where it put it --------
+  // `view` is the stage's place on the screen, for the video, which stays full-bleed outside the stage (placeVideo).
   var view = { s: 1, x: 0, y: 0, W: 960, H: 540 };
   function fit() {
+    if (kit) kit.fit();
     view.W = S.touch ? 1024 : 960;
     view.H = S.touch ? 600 : 540;
     var w = window.innerWidth || view.W, h = window.innerHeight || view.H;
     view.s = Math.min(w / view.W, h / view.H);
     view.x = (w - view.W * view.s) / 2;
     view.y = (h - view.H * view.s) / 2;
-    document.documentElement.style.setProperty('--W', view.W + 'px');
-    document.documentElement.style.setProperty('--H', view.H + 'px');
-    stage.style.left = view.x + 'px';
-    stage.style.top = view.y + 'px';
-    stage.style.transform = 'scale(' + view.s + ')';
     // The stage size can change after the tiles were laid out (touch is known only after caps): lay them out again
     // so the slots match the 1024 x 600 stage (R-39).
     if (tileEls && tileEls.length && S.tiles) buildTiles(false);
     placeVideo();
   }
-  window.addEventListener('resize', fit);
+  window.addEventListener('resize', fit);   // after the kit's own resize listener, which places the stage
 
   // ---- player access (real CAF, the stub, or the preview's pretend player) ----------------------------------------------
   function pState() {
@@ -197,6 +211,11 @@
     if (b === null || b === undefined || !isFinite(b)) return b;
     return Math.max(0, Math.round(b) - (S.liveBase || 0));
   }
+  /** D-140: behind live by the TV app's rule (TvSessionHost.BEHIND_LIVE_MS past its own place at live); unknown is not behind. */
+  function isBehindLive() {
+    var b = shownBehind(behindLive());
+    return b !== null && b !== undefined && isFinite(b) && b >= T.BEHIND_LIVE_S;
+  }
   /** R-8, R-64: "At live", "12 s behind live", or plain "Live" when nothing says how far behind (never guessed). */
   function behindLiveText(b) {
     b = shownBehind(b);
@@ -225,23 +244,15 @@
     return md && typeof md.subtitle === 'string' ? M.cap(md.subtitle) : '';
   }
 
-  // ---- sending (answers only the sender that last spoke, D-120) ---------------------------------------------------------
-  function senderConnected(id) {
-    try { return context.getSenders().some(function (s) { return s.id === id; }); } catch (e) { return false; }
+  // ---- sending: the kit's ask(), to the sender that last spoke (D-120); this page numbers and encodes every message ------
+  /** The kit's outgoing hook: each message the TV sends (the kit's ping and pong too) gets the next seq, via messages.js. */
+  function outgoing(msg) {
+    var m = { type: msg.type, seq: ++S.seq };
+    Object.keys(msg).forEach(function (k) { if (k !== 'type' && k !== 'seq') m[k] = msg[k]; });
+    return M.encodeObject(m);
   }
   function send(type, fields) {
-    var msg = { type: type, seq: ++S.seq };
-    if (fields) Object.keys(fields).forEach(function (k) { msg[k] = fields[k]; });
-    var obj = M.encodeObject(msg);
-    S.sent.push(obj);
-    if (S.sent.length > 300) S.sent.shift();
-    if (!context) return obj;
-    var to = S.phone && senderConnected(S.phone) ? S.phone : undefined;
-    try {
-      if (!to && !context.getSenders().length) return obj;
-      context.sendCustomMessage(NS, to, obj);
-    } catch (e) { console.warn('[lucerna] send failed', e); }
-    return obj;
+    return kit ? kit.ask(type, fields) : outgoing(Object.assign({ type: type }, fields || {}));
   }
 
   function stateFields() {
@@ -309,16 +320,6 @@
     var last = fams.pop();
     return 'this TV plays ' + (fams.length ? fams.join(', ') + ' and ' + last : last);
   }
-  function touchFromCapabilities() {
-    if (!context || !context.getDeviceCapabilities) return false;
-    var caps = null;
-    try { caps = context.getDeviceCapabilities(); } catch (e) { caps = null; }
-    if (!caps) return false;
-    var sys = (window.cast && cast.framework && cast.framework.system) || {};
-    var enumObj = sys.DeviceCapabilities || sys.DeviceCapability || {};
-    var key = enumObj.TOUCH_INPUT_SUPPORTED || 'touch_input_supported';
-    return !!(caps[key] || caps.touch_input_supported);
-  }
   /**
    * D-95: what this TV is, from the DeviceType Cast puts in the browser's user agent: a Google TV / Android TV can
    * install the Lucerna TV app (the phone offers it there); a Chromecast or a Nest Hub can't. Null when unknown.
@@ -339,35 +340,29 @@
     if (dt) caps.deviceType = dt;
     send('caps', caps);
   }
-  function setTouch(on) {
+  /** The kit's onTouch: touch from the device's capabilities (body.touch-ui, the kit's touchClass), the 1024 x 600 stage. */
+  function onTouch(on) {
     S.touch = !!on;
-    cls(body, 'touch-ui', S.touch);
     fit();
+    if (kit && !PREVIEW) render();
   }
 
-  // ---- incoming messages -------------------------------------------------------------------------------------------------
-  function heard() {
-    S.lastHeard = now();
-    S.everHeard = true;
-    if (S.lostSince) { S.lostSince = 0; }
-  }
-
-  function onCustomMessage(event) {
-    var data = event.data;
-    var m = M.decodeFromPhone(data);
-    if (!m) return;   // not JSON, unknown, malformed, or a TV → phone type: ignored
-    if (event.senderId) S.phone = event.senderId;
-    var first = !S.everHeard;
-    heard();
-    handle(m);
-    // C4: the first word from a phone after this page (re)loaded gets our state at once, so a phone that was casting
-    // sees the item is gone and sends it again (no waiting for the 5 s state tick).
+  // ---- incoming messages: the kit decodes them with messages.js (decode), answers pings and reads hello's TV name ----------
+  /**
+   * The kit's onHeard, after every message from a phone (the envelope's too): redraw, and C4: the first word from a
+   * phone after this page (re)loaded gets our state at once, so a phone that was casting sees the item is gone and
+   * sends it again (no waiting for the 5 s state tick).
+   */
+  function onHeard(m) {
+    var first = !S.heardOnce;
+    S.heardOnce = true;
+    render();
     if (first && m.type !== 'hello') sendState(true);
   }
 
+  /** The kit's onMessage: the page's own messages (hello, ping and pong are the kit's envelope). */
   function handle(m) {
     switch (m.type) {
-      case 'hello': onHello(m); break;
       case 'item': onItem(m); break;
       case 'tiles': onTiles(m); break;
       case 'snap': onSnap(m); break;
@@ -376,13 +371,11 @@
       case 'queue': S.queue = m.upNext.slice(0, M.MAX_UP_NEXT).map(function (q) { return { id: q.id, title: M.cap(q.title), live: q.live, durationMs: q.durationMs }; }); break;
       case 'end': onEnd(m); break;
       case 'catalog': onCatalog(m); break;
-      case 'ping': send('pong', { at: m.at }); break;
-      case 'pong': break;
       default: break;
     }
-    render();
   }
 
+  /** The kit's onHello (it has already put the TV's name in the idle footer's .vk-tv). */
   function onHello(m) {
     S.hello = m;
     S.helloSeen = true;
@@ -456,6 +449,7 @@
     $('tiles').textContent = '';
     S.bar = null;
     video.muted = false;   // D-89: mute belongs to the tile with sound; one video plays with sound again
+    S.singleMuted = false;
     placeVideo();
   }
 
@@ -467,8 +461,10 @@
     resetTiles();
     S.items = {}; S.itemOrder = []; S.playingId = null; S.pendingId = null; S.queue = [];
     S.media = null; S.end = null; S.cant = null; S.starting = null; S.live = false; S.loading = false;
-    S.endedFor = null; S.lostSince = 0; S.pausedSince = 0; S.endSince = 0; S.liveIdle = false; S.upNextShownFor = null;
+    S.endedFor = null; S.pausedSince = 0; S.endSince = 0; S.liveIdle = false; S.upNextShownFor = null;
     clearTimeout(S.finishTimer);
+    S.lostSince = 0;
+    if (kit && kit.isLost()) kit.setLost(false);   // Stop: nothing is lost any more
     cls(body, 'fresh', true); // no last frame of the old video, ever
     setScreen('idle');
     render();
@@ -755,7 +751,8 @@
       show(t.btn.querySelector('.shade'), false);   // the labels carry their own scrim (R-18)
       // LIVE, or the time on the video tile, bottom-left on its own scrim pill: never faded, never moved (R-18).
       var dur = pDuration();
-      var timeText = !slot.live && t.isVideo && dur > 0 ? fmt(pTime(), dur >= 3600) + ' / ' + fmt(dur, dur >= 3600) : '';
+      // ui-tv-time-format (D-143): the time played, then the time left with its minus sign, as every bar writes them.
+      var timeText = !slot.live && t.isVideo && dur > 0 ? playedAndLeft(pTime(), dur) : '';
       show(t.status.querySelector('.live-label'), !!slot.live);
       setText(t.status.querySelector('.st-time'), timeText);
       show(t.status.querySelector('.st-time'), !!timeText);
@@ -1003,6 +1000,7 @@
     S.starting = null; clearTimeout(startTimer);
     S.end = null; S.cant = null; S.liveIdle = false; S.lastError = null;
     S.loading = true;
+    if (id !== S.mutedFor) { S.mutedFor = id; S.singleMuted = false; if (!S.tiles) video.muted = false; }   // D-140: a new video starts with sound
     cls(body, 'fresh', true); // C-B5/C-B16: the last frame of what played before never shows as this one's first
     S.pendingId = id;
     var live = media.streamType === 'LIVE';
@@ -1325,10 +1323,14 @@
     if (live) {
       var b = behindLive();
       setText($('pauseTime'), behindLiveText(b));
+      show($('pausePos'), false);
       $('pauseFill').style.width = '100%';
     } else {
       var hours = dur >= 3600;
-      setText($('pauseTime'), fmt(pos, hours) + ' / ' + fmt(dur, hours));
+      // ui-tv-time-format (D-143): the time played at the left of the line, the time left at its right.
+      setText($('pausePos'), fmt(pos, hours));
+      show($('pausePos'), true);
+      setText($('pauseTime'), timeLeft(pos, dur));
       $('pauseFill').style.width = (dur > 0 ? clamp(pos / dur, 0, 1) * 100 : 0).toFixed(2) + '%';
     }
 
@@ -1337,7 +1339,7 @@
     show($('upnext'), !!un && !S.starting);
     if (un) {
       var h2 = un.dur >= 3600;
-      setText($('unTime'), fmt(pos, h2) + ' / ' + fmt(un.dur, h2));
+      setText($('unTime'), playedAndLeft(pos, un.dur));
       setText($('unNowTitle'), title);
       setText($('unLabel'), 'Up next in ' + fmt(Math.ceil(un.remaining)));
       setText($('unTitle'), discreet ? 'Next video' : un.title);
@@ -1452,7 +1454,7 @@
     setText($('barSite'), S.hello.discreet ? '' : single ? curSite() || '' : lineup ? [bigItem && bigItem.site, 'Lineup of ' + n].filter(Boolean).join(' · ') : n > 1 ? n + ' videos' : '');
     var it = single ? currentItem() : null;
     show($('barPrev'), single && !!(it && it.index > 1));
-    show($('barMute'), !single);
+    show($('barMute'), true);   // D-140 (ui-tv-bar-vs-page): Mute always, as the TV app's bar
     show($('barAdd'), true);   // D-103: one video's bar has Add a video too
     show($('barLayout'), !single);
     show($('barOthers'), !single && !lineup);   // D-99: a Lineup plays one video at a time
@@ -1461,14 +1463,16 @@
     var isPaused = st === 'PAUSED' || !!(slot && slot.paused);
     cls(bar, 'is-paused', isPaused);
     cls(bar, 'is-live', live);
-    cls(bar, 'is-muted', !single && !!S.tiles.muted);
+    var mutedNow = single ? !!S.singleMuted : !!S.tiles.muted;
+    cls(bar, 'is-muted', mutedNow);
     cls(bar, 'others-pause', !single && !!S.tiles.othersPause);
     tip($('barToggle'), isPaused ? 'Play' : 'Pause');
+    tip($('barMute'), mutedNow ? 'Unmute' : 'Mute');
     if (!single) {
-      tip($('barMute'), S.tiles.muted ? 'Unmute' : 'Mute');
       tip($('barOthers'), S.tiles.othersPause ? 'Others pause' : 'Others keep playing');
     }
-    show($('barJump'), live);
+    // D-140: one video's Skip to live shows only when it is behind live, the TV app's rule; a live tile's always does.
+    show($('barJump'), live && (!single || isBehindLive()));
     show($('barLive'), live);
     var hours = dur >= 3600;
     // D-98: the time on the left of the line, the length on the right. m7: a paused live video says how far behind
@@ -1476,7 +1480,8 @@
     var timeText = !live && dur > 0 ? fmt(pos, hours) : live && single && isPaused ? behindLiveText(behindLive()) : '';
     setText($('barTime'), timeText);
     show($('barTime'), !!timeText);
-    setText($('barDur'), !live && dur > 0 ? fmt(dur, hours) : '');
+    // D-140 (ui-tv-time-format): the time left at the right, as the phone's player and the TV app's bar.
+    setText($('barDur'), !live && dur > 0 ? timeLeft(pos, dur) : '');
     var frac = live ? 1 : dur > 0 ? clamp(pos / dur, 0, 1) : 0;
     $('barScrubFill').style.width = (frac * 100).toFixed(2) + '%';
     $('barKnob').style.left = (frac * 100).toFixed(2) + '%';
@@ -1544,10 +1549,13 @@
       // m2: "At live" puts the knob at the right end, never part way along the window.
       if (b !== null && b !== undefined && isFinite(b) && shownBehind(b) < T.AT_LIVE_S) frac = 1;
       setText($('hubBehind'), behindLiveText(b));
+      show($('hubPos'), false);
     } else {
       frac = dur > 0 ? clamp(pos / dur, 0, 1) : 0;
       var hrs = dur >= 3600;
-      setText($('hubBehind'), fmt(pos, hrs) + ' / ' + fmt(dur, hrs));
+      setText($('hubPos'), fmt(pos, hrs));
+      show($('hubPos'), true);
+      setText($('hubBehind'), timeLeft(pos, dur));
     }
     show($('hubJump'), live);
     $('hubFill').style.width = (frac * 100).toFixed(2) + '%';
@@ -1917,27 +1925,17 @@
     return best;
   }
 
-  var KEY = {
-    Enter: 'ok', Select: 'ok', Accept: 'ok', ' ': 'ok', MediaPlayPause: 'playpause', MediaPlay: 'playpause', MediaPause: 'playpause',
-    ArrowLeft: 'left', ArrowRight: 'right', ArrowUp: 'up', ArrowDown: 'down', Left: 'left', Right: 'right', Up: 'up', Down: 'down',
-    Escape: 'back', Backspace: 'back', GoBack: 'back', BrowserBack: 'back', MediaTrackNext: 'next', MediaTrackPrevious: 'previous',
-    MediaRewind: 'rewind', MediaFastForward: 'forward'
-  };
-  var KEYCODE = { 13: 'ok', 37: 'left', 38: 'up', 39: 'right', 40: 'down', 8: 'back', 27: 'back', 461: 'back', 10009: 'back', 179: 'playpause', 176: 'next', 177: 'previous', 412: 'rewind', 417: 'forward' };
+  // The kit names the remote's keys and lets one action through per press, at most every 0.7 s, repeats dropped (Spool
+  // D-113); this page acts on the names. D-89: Left/Right held on the bar's timeline keep seeking at that same rate
+  // (allowRepeat). This page's remote Play and Pause keys toggle, as they always have here.
+  /** The kit's allowRepeat: only Left/Right on the timeline. */
+  function scrubRepeat(k) { return !!S.bar && document.activeElement === $('barScrub') && (k === 'left' || k === 'right'); }
+  /** D-89: any key press keeps the bar up, even one the throttle drops. */
+  document.addEventListener('keydown', function (e) { if (S.bar && window.VediKit.keyName(e)) S.bar.until = now() + BAR_HIDE_MS; }, true);
 
-  function onKey(e, released) {
-    var k = KEY[e.key] || KEYCODE[e.keyCode];
-    if (!k) return;
-    e.preventDefault();
+  function onKey(k, e) {
+    if (k === 'play' || k === 'pause') k = 'playpause';
     var t = now();
-    if (released) { S.lastKeyAt = 0; }
-    if (S.bar) S.bar.until = t + BAR_HIDE_MS;   // D-89: any key press keeps the bar up
-    // Held keys repeat and some remotes send a key twice: one action per press, at most every 0.7 s (Spool D-113).
-    // D-89: except Left/Right held on the bar's timeline, which keep seeking at that same 0.7 s rate.
-    var scrubbing = !!S.bar && document.activeElement === $('barScrub') && (k === 'left' || k === 'right');
-    if (e.repeat && !scrubbing) return;
-    if (t - S.lastKeyAt < T.KEY_THROTTLE_MS) return;
-    S.lastKeyAt = t;
     S.lastAction = k;
     S.overlayUntil = t + T.OVERLAY_MS;
     if (S.starting) { render(); return; }   // the phone is preparing; repeats are ignored (D-115)
@@ -2007,13 +2005,17 @@
     } else if (k === 'back' && S.screen !== 'end') backToExit();
     render();
   }
-  document.addEventListener('keydown', onKey);
   var OK_HOLD_MS = 650;
-  /** The release of a short OK on a tile: the press it began (D-101 holds it back to tell it from a long press). */
+  /**
+   * The release of a short OK on a tile: the press it began (D-101 holds it back to tell it from a long press). It acts
+   * at once, and the next key waits out the throttle from the release.
+   */
   document.addEventListener('keyup', function (e) {
-    if (!S.okHold || (KEY[e.key] || KEYCODE[e.keyCode]) !== 'ok') return;
+    if (!S.okHold || window.VediKit.keyName(e) !== 'ok') return;
     clearTimeout(S.okHold); S.okHold = null;
-    onKey({ key: e.key, keyCode: e.keyCode, repeat: false, type: 'release', preventDefault: function () {} }, true);
+    if (kit) kit.S.lastKeyAt = now();
+    if (S.bar) S.bar.until = now() + BAR_HIDE_MS;
+    onKey('ok', { key: e.key, keyCode: e.keyCode, repeat: false, type: 'release', preventDefault: function () {} });
   });
   document.addEventListener('focusin', function () { cls($('unCard'), 'focus', document.activeElement === $('unPlay')); });
 
@@ -2040,7 +2042,11 @@
   $('barJump').addEventListener('click', function () { send('key', { action: 'jumpLive' }); });
   $('barNext').addEventListener('click', function () { send('key', { action: 'next' }); });
   $('barPrev').addEventListener('click', function () { send('key', { action: 'previous' }); });
-  $('barMute').addEventListener('click', function () { send('key', { action: 'mute' }); });
+  $('barMute').addEventListener('click', function () {
+    // D-140: one video's Mute is the TV's own (the TV app's rule); the tiles' goes to the phone, which owns the tiles.
+    if (S.bar && S.bar.single) { S.singleMuted = !S.singleMuted; video.muted = S.singleMuted; render(); }
+    else send('key', { action: 'mute' });
+  });
   $('barOthers').addEventListener('click', function () { send('key', { action: 'othersPause' }); });
   $('barFull').addEventListener('click', function () { send('key', { action: 'fill' }); closeBar(); });
   $('barLayout').addEventListener('click', function () { openPanel('layout'); });
@@ -2061,10 +2067,8 @@
     player.seek(Math.max(r.start, r.end - clamp(S.hello.liveOffsetS || 6, 1, 120)));
   }
 
-  // ---- heartbeat, phone lost, state, live stall recovery ---------------------------------------------------------------
+  // ---- every second (the kit's tick; the kit's heartbeat finds a lost phone): live stall recovery, subtitles, redraw --------
   function everySecond() {
-    var t = now();
-    if (S.everHeard && S.screen === 'play' && !S.lostSince && t - S.lastHeard > T.PHONE_LOST_MS) S.lostSince = t;
     // Live: stuck for 10 s while meant to play → jump to the live edge (R3).
     var st = pState();
     if (S.screen === 'play' && S.live && (st === 'PLAYING' || st === 'BUFFERING')) {
@@ -2078,6 +2082,12 @@
       }
     } else S.stall.stuckMs = 0;
     if (S.screen === 'play' && video.textTracks && video.textTracks.length) applySubtitleOffset();
+    render();
+  }
+
+  /** The kit's onPhoneLost: the phone stopped answering for 15 s, or dropped off the session, while a video was up. */
+  function onPhoneLost(on) {
+    S.lostSince = on ? (kit && kit.S.lostSince) || now() : 0;
     render();
   }
 
@@ -2095,20 +2105,13 @@
     lastPlaybackConfig: function () { return lastCfg; }, applySubtitleOffset: applySubtitleOffset, fit: fit
   };
 
-  // ---- start ------------------------------------------------------------------------------------------------------------
-  function start() {
-    if (!window.cast || !cast.framework) {
-      console.warn('[lucerna] Cast receiver library not loaded; showing the idle screen only');
-      setScreen('idle'); fit(); render();
-      return;
-    }
-    context = cast.framework.CastReceiverContext.getInstance();
-    player = context.getPlayerManager();
-    player.setMediaElement(video);
+  // ---- start: the family's kit starts Cast (VediKit.start); configure() adds the video player's own pieces ---------------
+  /** The kit's configure(options, context, player), before Cast starts: the LOAD interceptor, Shaka, the player's events. */
+  function configure(options, ctx, pm) {
+    context = ctx;
+    player = pm;
     var Ev = cast.framework.events.EventType;
     var Msg = cast.framework.messages;
-
-    context.addCustomMessageListener(NS, onCustomMessage);
     player.setMessageInterceptor(Msg.MessageType.LOAD, onLoadRequest);
     player.setMessageInterceptor(Msg.MessageType.PAUSE, function (req) { S.pausedLocally = false; return req; });
     player.setMessageInterceptor(Msg.MessageType.STOP, function (req) { resetAll(); return req; });
@@ -2130,28 +2133,45 @@
         sendState(false);
       });
     });
-
     var Sys = cast.framework.system.EventType;
-    context.addEventListener(Sys.READY, function () { setTouch(touchFromCapabilities()); render(); });
-    context.addEventListener(Sys.SENDER_DISCONNECTED, function (e) {
-      if (e && e.senderId === S.phone && e.reason !== 'requested_by_sender' && e.reason !== 'closed' && S.screen === 'play' && !S.lostSince) { S.lostSince = now(); render(); }
-    });
     if (Sys.VISIBILITY_CHANGED) context.addEventListener(Sys.VISIBILITY_CHANGED, function (e) { if (e && typeof e.isVisible === 'boolean') setHidden(!e.isVisible); });
 
-    var options = new cast.framework.CastReceiverOptions();
-    options.disableIdleTimeout = true;
-    options.customNamespaces = {};
-    options.customNamespaces[NS] = cast.framework.system.MessageType.JSON;
-    options.supportedCommands = Msg.Command.ALL_BASIC_MEDIA | Msg.Command.QUEUE_NEXT | Msg.Command.QUEUE_PREV;
+    // The kit sets the rest: the idle timeout off, the JSON channel, the basic and queue commands, touch-optimised (no
+    // Cast paused layer, ui-tv-cast-paused-overlay).
     options.playbackConfig = buildPlaybackConfig({ live: false });
     options.useShakaForHls = true;
-    options.touchScreenOptimizedApp = true;
-    player.setSupportedMediaCommands(options.supportedCommands, true);
-    context.start(options);
+  }
 
-    setInterval(everySecond, 1000);
-    setInterval(function () { if (S.phone || S.everHeard) send('ping', { at: now() }); }, T.HEARTBEAT_MS);
-    setInterval(function () { if (S.everHeard) sendState(true); }, T.STATE_MS);
+  function start() {
+    kit = window.VediKit.start({
+      namespace: NS,
+      mediaElement: video,
+      // The page's own reading and writing of messages (messages.js): an unknown, malformed or TV-bound message is
+      // dropped before it counts as the phone speaking; everything the TV sends is numbered.
+      decode: function (m) { return M.decodeFromPhone(m); },
+      outgoing: outgoing,
+      itemKey: function (media) { var cd = media && media.customData; return cd && typeof cd.itemId === 'string' ? cd.itemId.slice(0, 200) : null; },
+      onHello: onHello,
+      onMessage: handle,
+      onHeard: onHeard,
+      onKey: onKey,
+      allowRepeat: scrubRepeat,
+      onTouch: onTouch,
+      touchClass: 'touch-ui',            // R7, Spool D-134/D-135: never a bare body.touch here
+      watching: function () { return S.screen === 'play'; },
+      onPhoneLost: onPhoneLost,
+      pongFirst: false,                  // every Web to TV phone answers pings: 15 s of silence is lost (C4)
+      restAfterLost: false,              // R-67: a lost phone's board rests only once nothing plays (render)
+      onTick: everySecond,
+      configure: configure
+    });
+    if (PREVIEW) { preview(PREVIEW); return; }
+    if (!kit.context) {
+      console.warn('[lucerna] Cast receiver library not loaded; showing the idle screen only');
+      setScreen('idle'); fit(); render();
+      return;
+    }
+    setInterval(function () { if (kit.S.everHeard) sendState(true); }, T.STATE_MS);
     setScreen('idle');
     fit();
     render();
@@ -2159,9 +2179,8 @@
 
   // ---- preview (?preview=<state>): each state with the mockups' own content, no Cast ---------------------------------------
   function preview(state) {
-    if (params.get('touch') === '1' || state === 'hub') S.touch = true;
-    cls(body, 'touch-ui', S.touch);
-    if (params.get('still') === '1') cls(body, 'still', true);
+    // The kit has read &touch=1 and &still=1 (body.touch-ui, body.still); the hub is a touch display's.
+    if (state === 'hub') kit.setTouch(true);
     var sc = parseFloat(params.get('scale') || '1');
     if (sc > 0) document.documentElement.style.setProperty('--scale', String(clamp(sc, 0.75, 1.5)));
     video.hidden = true;
@@ -2252,6 +2271,5 @@
     else refocus();
   }
 
-  if (PREVIEW) preview(PREVIEW);
-  else start();
+  start();
 })();

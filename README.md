@@ -6,6 +6,6 @@ Receiver). Web to TV was called Lucerna before; the address stays the same, so b
 sends the video's address and what to show; the video comes from the phone over your home network or from the site.
 The page loads only Google's Cast receiver library and its own files: no analytics, nothing stored.
 
-Fonts: Bricolage Grotesque, Instrument Sans, and IBM Plex Mono, under the SIL Open Font License (texts in fonts/).
+Fonts: Bricolage Grotesque, Instrument Sans, and IBM Plex Mono, under the SIL Open Font License (texts in kit/fonts/).
 
-Published from Web to TV's source (commit 62cc084); changes made here are overwritten.
+Published from Web to TV's source (commit c92a8b5); changes made here are overwritten.
