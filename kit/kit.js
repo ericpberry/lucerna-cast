@@ -13,7 +13,10 @@
 // The shared envelope on the app's channel (code-media-tv-messages, answer e):
 //   phone → TV  hello {v, tvName}   ping {at}   pong {at}
 //   TV → phone  ping {at}           pong {at}
-// Everything else goes to the page's onMessage.
+// Everything else goes to the page's onMessage. Every message a phone sends carries a rising seq (family-cast numbers
+// them; Web to TV numbers its own): one at or below the last this page took from that phone is old (a repeat, or
+// overtaken) and is dropped. hello starts that phone's count again; a message without seq (an older app) is taken.
+// The cases both sides test: test/envelope-fixtures.json.
 (function (global) {
   'use strict';
 
@@ -157,7 +160,7 @@
     var S = {
       phone: null, lastHeard: 0, everHeard: false, ponged: false, lostSince: 0,
       playingId: null, endedFor: null, paused: false, waiting: false, touch: false, tvName: '',
-      lastKeyAt: 0, restTimer: null, restKind: null, sent: []
+      lastKeyAt: 0, restTimer: null, restKind: null, sent: [], seqs: {}
     };
     var context = null, player = null, stage = $(opts.stage || 'stage');
 
@@ -248,13 +251,29 @@
       call('onTick');
     }
 
+    /**
+     * seq (code-media-tv-messages): whether a message is older than one already taken from the same phone. Read from
+     * the message as sent, before the page's decode (which may give a missing seq a default). hello always counts, and
+     * starts the phone's count again (a new session, a restarted app); no seq, or not a number: always taken.
+     */
+    function stale(type, seq, from) {
+      if (typeof seq !== 'number' || !isFinite(seq)) return false;
+      var key = from || '';
+      if (type !== 'hello' && Object.prototype.hasOwnProperty.call(S.seqs, key) && seq <= S.seqs[key]) return true;
+      S.seqs[key] = seq;
+      return false;
+    }
+
     function onCustom(event) {
       var m = event.data;
       if (typeof m === 'string') { try { m = JSON.parse(m); } catch (e) { return; } }
       if (!m || typeof m.type !== 'string') return;
+      var type = m.type, seq = m.seq;
       // decode(m): the page's reading of a message; null drops it before it counts as the phone speaking (an unknown
       // type, a malformed one, one meant for the phone).
       if (typeof opts.decode === 'function') { m = call('decode', m); if (!m || typeof m.type !== 'string') return; }
+      // An old message is dropped the same way: it doesn't count as the phone speaking either.
+      if (stale(type, seq, event.senderId)) return;
       if (event.senderId) S.phone = event.senderId;
       heard();
       if (m.type === 'ping') ask('pong', { at: m.at });
