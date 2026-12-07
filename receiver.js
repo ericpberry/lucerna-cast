@@ -2016,7 +2016,7 @@
     if (kit) kit.S.lastKeyAt = now();
     if (S.bar) S.bar.until = now() + BAR_HIDE_MS;
     onKey('ok', { key: e.key, keyCode: e.keyCode, repeat: false, type: 'release', preventDefault: function () {} });
-  });
+  }, true); // v33 (FAM-105): the capture phase, before the Cast framework's D-pad controls can stop the release
   document.addEventListener('focusin', function () { cls($('unCard'), 'focus', document.activeElement === $('unPlay')); });
 
   // On-screen buttons (remote OK, or a tap on a touch display)
