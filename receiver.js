@@ -612,6 +612,8 @@
   }
   var PAUSE_GLYPH = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" aria-hidden="true"><path d="M8 5v14M16 5v14"></path></svg>';
   var MUTED_GLYPH = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5z"></path><path d="M22 9l-6 6M16 9l6 6"></path></svg>';
+  // Q-560 A (Eric, Dec 8): an ended tile's Replay mark (a circular arrow), in the chips' place and look.
+  var REPLAY_GLYPH = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"></path><path d="M4 4v4.5h4.5"></path></svg>';
   function liveLabel() { var s = el('span', 'live-label'); s.appendChild(el('i')); s.appendChild(document.createTextNode('LIVE')); return s; }
 
   function buildTiles(rebuilt) {
@@ -653,11 +655,12 @@
         var chips = el('span', 'chips');
         var cp = el('span', 'chip chip-paused'); cp.innerHTML = PAUSE_GLYPH;
         var cm = el('span', 'chip chip-muted'); cm.innerHTML = MUTED_GLYPH;
-        chips.appendChild(cp); chips.appendChild(cm);
+        var ce = el('span', 'chip chip-ended'); ce.innerHTML = REPLAY_GLYPH; ce.setAttribute('role', 'img'); ce.setAttribute('aria-label', 'Ended');
+        chips.appendChild(ce); chips.appendChild(cp); chips.appendChild(cm);
         b.appendChild(chips);
         b.appendChild(el('span', 'ring'));
         b.addEventListener('click', function () { if (!S.touch) return; chooseTile(i); });
-        var t = { btn: b, frames: frames, imgs: [a, c], front: 0, info: info, status: status, name: b.querySelector('.name'), fps: b.querySelector('.fps'), hint: b.querySelector('.hint'), chipPaused: cp, chipMuted: cm, loading: false, nat: null, since: now() };
+        var t = { btn: b, frames: frames, imgs: [a, c], front: 0, info: info, status: status, name: b.querySelector('.name'), fps: b.querySelector('.fps'), hint: b.querySelector('.hint'), chipPaused: cp, chipMuted: cm, chipEnded: ce, loading: false, nat: null, since: now() };
         [a, c].forEach(function (img, k) {
           img.addEventListener('load', function () { onFrameLoaded(t, k); });
           img.addEventListener('error', function () { onFrameFailed(t, k); });
@@ -785,9 +788,14 @@
       // on the tile with sound when it is muted.
       var isPaused = !!slot.paused || (t.isVideo && pState() === 'PAUSED');
       var isMuted = !!S.tiles.muted && S.tiles.audio === i;
+      // Q-560 A: the tile with sound (the page's video) played to its end: a Replay mark until it plays again. The
+      // background tiles' pictures loop on the phone (Snapshots), so only this one can end here.
+      var isEnded = !!t.isVideo && !!slot.itemId && S.endedFor === slot.itemId && pState() === 'IDLE';
+      if (isEnded) isPaused = false;
+      show(t.chipEnded, isEnded);
       show(t.chipPaused, isPaused);
       show(t.chipMuted, isMuted);
-      var nChips = (isPaused ? 1 : 0) + (isMuted ? 1 : 0);
+      var nChips = (isEnded ? 1 : 0) + (isPaused ? 1 : 0) + (isMuted ? 1 : 0);
       cls(t.btn, 'chips-1', nChips === 1);
       cls(t.btn, 'chips-2', nChips === 2);
     });
@@ -1058,9 +1066,11 @@
     S.live = media.streamType === 'LIVE' || !!(currentItem() && currentItem().live);
     var cd = media.customData || {};
     var id = typeof cd.itemId === 'string' ? cd.itemId.slice(0, 200) : null;
+    // WT-176: any load starts the video (again): its end is reported again. Play at the end loads the same video from
+    // the start (W-B9, Q-560 A's Replay); remembering its first end kept the second from the phone.
+    S.endedFor = null;
     if (id && id !== S.playingId) {
       S.playingId = id;
-      S.endedFor = null;
       S.upNextShownFor = null;
       S.stall = { lastT: -1, stuckMs: 0 };
       send('want', { itemId: id });
@@ -1152,7 +1162,7 @@
       S.finishTimer = null; S.finishPending = null;
       if (pState() !== 'IDLE' || S.playingId !== was) return;
       if (idleReason === 'FINISHED' && !S.live) {
-        if (was && S.endedFor !== was) { S.endedFor = was; send('ended', { itemId: was }); sendState(true); }
+        if (was && S.endedFor !== was) { S.endedFor = was; send('ended', { itemId: was }); sendState(true); render(); }
       } else if (S.live && idleReason !== 'CANCELLED') {
         S.liveIdle = true;
         render();
