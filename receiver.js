@@ -1487,7 +1487,11 @@
     $('barKnob').style.left = (frac * 100).toFixed(2) + '%';
     // A control that went away (the tile turned live, or stopped being live) hands focus to the first one left.
     var a = document.activeElement;
-    if (!S.panel && a !== $('barScrub') && lineupCards().indexOf(a) < 0 && (!bar.contains(a) || a.offsetParent === null)) focusFirst(barButtons());
+    // Focus taken from outside the bar (on a Google TV the Cast framework's D-pad controls take it when the video
+    // pauses; final lab check, Dec 8) goes back to Play/Pause, where the bar opens (D-92), not to the first button
+    // (Skip to live, once a paused live video is behind).
+    if (!S.panel && !bar.contains(a) && lineupCards().indexOf(a) < 0 && $('barToggle').offsetParent !== null) focusFirst([$('barToggle')]);
+    else if (!S.panel && a !== $('barScrub') && lineupCards().indexOf(a) < 0 && (!bar.contains(a) || a.offsetParent === null)) focusFirst(barButtons());
   }
   /**
    * Remote keys while the bar is open (D-92, YouTube): Left/Right between the buttons; Up to the progress line, where
@@ -1523,7 +1527,17 @@
       return;
     }
     var i = list.indexOf(cur);
-    if (i < 0) { focusFirst(list); return; }
+    if (i < 0) {
+      // Final lab check (Dec 8): on a Google TV the Cast framework's D-pad controls take the focus when the video
+      // pauses (the OK that paused it), and since v33 the kit stops the keys before them. So a press with the focus
+      // outside the bar goes back to Play/Pause, where the bar opens (D-92), and acts there: OK on a paused bar plays
+      // again, as the tiles and the overlay's buttons already do.
+      var back = list.indexOf($('barToggle')) >= 0 ? $('barToggle') : list[0];
+      if (!back) return;
+      focusFirst([back]);
+      if (k === 'ok') back.click();
+      return;
+    }
     if (k === 'left' || k === 'right') { focusFirst([list[clamp(i + (k === 'left' ? -1 : 1), 0, list.length - 1)]]); return; }
     if (k === 'up') { S.bar.last = cur; focusFirst([$('barScrub')]); return; }
     if (k === 'ok') cur.click();
