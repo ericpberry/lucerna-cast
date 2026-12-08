@@ -484,6 +484,9 @@
       return { index: i, itemId: s.itemId, title: M.cap(s.title), live: s.live, crop: { l: l, t: t, r: r, b: b }, zoom: placed ? 1 : clamp(s.zoom || 1, 1, 4), rect: placed ? cleanRect(s.rect) : null, color: s.color, note: s.note ? M.cap(s.note) : '', paused: !!s.paused, site: s.site ? M.cap(s.site) : '' };
     });
     S.exitUntil = 0;   // D-94: Back brought the grid back (a filled tile), it didn't ask to leave
+    // WT-183: tiles are shown on the play screen; tiles that come after the queue's end board (Add a video once the
+    // video ended) replace it, the ended tile with its Replay mark (Q-560 A), instead of staying behind the board.
+    if (S.screen === 'end') { S.end = null; S.endSince = 0; setScreen('play'); }
     var before = S.tiles ? S.tiles.slots : [];
     S.tiles = { layout: layout, slots: slots, focused: clamp(m.focused, 0, Math.max(0, slots.length - 1)), audio: m.audio, mode: m.mode,
       muted: !!m.muted, othersPause: !!m.othersPause, placed: placed, bigSize: m.bigSize || 'm', panel: placed ? cleanRect(m.panel) : null };
@@ -1063,9 +1066,13 @@
     S.loading = false;
     var media = player.getMediaInformation() || S.media || {};
     S.media = media;
-    S.live = media.streamType === 'LIVE' || !!(currentItem() && currentItem().live);
     var cd = media.customData || {};
     var id = typeof cd.itemId === 'string' ? cd.itemId.slice(0, 200) : null;
+    // WT-183 (lab, lucerna-cast 854774e): live or not is the loaded item's. currentItem() still named the one before
+    // (S.playingId moves below), so a clip loaded after a live stream counted as live: its end showed "Stream hiccup,
+    // reconnecting" and was never reported as an end.
+    var loaded = id ? S.items[id] || null : currentItem();
+    S.live = media.streamType === 'LIVE' || !!(loaded && loaded.live);
     // WT-176: any load starts the video (again): its end is reported again. Play at the end loads the same video from
     // the start (W-B9, Q-560 A's Replay); remembering its first end kept the second from the phone.
     S.endedFor = null;
