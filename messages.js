@@ -37,7 +37,7 @@
     ['page', 'bool', false]];
   S.CatalogGroup = [['kind', 'string', 'found'], ['title', 'string', ''], ['site', 'string', ''], ['current', 'bool', false],
     ['state', 'string?', null], ['from', 'string?', null], ['entries', 'list:CatalogEntry', 'new']];
-  S.QueueEntry = [['id', 'string', ''], ['title', 'string', ''], ['live', 'bool', false], ['durationMs', 'long?', null]];
+  S.QueueEntry = [['id', 'string', ''], ['title', 'string', ''], ['live', 'bool', false], ['durationMs', 'long?', null], ['site', 'string', '']];
 
   var T = {};
   T.hello = [['seq', 'long', 0], ['v', 'int', VERSION], ['app', 'string', ''], ['discreet', 'bool', false], ['textScale', 'float', 1],

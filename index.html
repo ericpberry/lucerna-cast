@@ -126,8 +126,8 @@
     <section id="buffering" class="screen buffering" hidden>
       <div class="dim"></div>
       <div class="center">
-        <span class="spin big"></span>
         <span class="b-head" id="bufHead">Catching up to live</span>
+        <span class="vk-bar"></span>
         <span class="b-sub" id="bufSub">Getting the video from your phone</span>
       </div>
       <div class="corner-title">
@@ -153,9 +153,9 @@
       </div>
     </section>
 
-    <!-- TvUpNext (Q3) -->
+    <!-- TvUpNext (Q3; WT-193, the design sheet's pick 8 c: a small card at the bottom right, no Then list) -->
     <section id="upnext" class="screen upnext" hidden>
-      <div class="side-shade"></div>
+      <div class="foot-shade"></div>
       <div class="now">
         <span class="mono" id="unTime"></span>
         <span class="c-title" id="unNowTitle"></span>
@@ -168,10 +168,6 @@
           <span class="mono meta" id="unMeta"></span>
           <button class="btn primary" id="unPlay" type="button">Play now</button>
         </div>
-        <div class="then" id="unThen" hidden>
-          <span class="label">Then</span>
-          <div class="then-row"><div class="mini"></div><span class="then-title"><span id="unThenTitle"></span> <span class="live-word" id="unThenLive">LIVE</span></span></div>
-        </div>
       </div>
     </section>
 
@@ -179,8 +175,8 @@
     <section id="phonelost" class="screen phonelost" hidden>
       <div class="dim"></div>
       <div class="center">
-        <span class="spin big"></span>
         <span class="h">Lost contact with your phone</span>
+        <span class="vk-bar"></span>
         <span class="p" id="lostHelp">Keep Web to TV open on the same Wi-Fi. It picks up again by itself.</span>
         <span class="kept" id="lostKept">Your place is kept</span>
       </div>
@@ -191,8 +187,8 @@
     <section id="starting" class="screen starting" hidden>
       <div class="dim"></div>
       <div class="center">
-        <span class="spin big"></span>
         <span class="h" id="startTitle">Starting…</span>
+        <span class="vk-bar"></span>
         <span class="p">Getting the video from your phone</span>
       </div>
     </section>
@@ -240,7 +236,7 @@
     </section>
 
     <!-- Reconnecting stream banner (TvUpNext's top-left pill): status.relayState refreshing/lost, or a live IDLE held 2 s -->
-    <div id="banner" class="pill banner" hidden><span class="spin small"></span><span>Stream hiccup, reconnecting. Your place is kept.</span></div>
+    <div id="banner" class="pill banner" hidden><span>Stream hiccup, reconnecting. Your place is kept.</span><span class="vk-bar vk-bar-foot"></span></div>
 
     <!-- Nest Hub and other touch displays (TvHub, R7): chosen from device capabilities, never the viewport -->
     <nav id="hub" class="hub" hidden>

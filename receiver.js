@@ -80,6 +80,7 @@
     cant: null,
     starting: null,
     overlayUntil: 0,
+    upNextDismissed: null,  // O54: the video whose Up next card Back closed
     exitUntil: 0,           // D-94: "Press Back again to exit" shows until then; a Back before it closes the page
     hubUntil: 0,
     pausedLocally: false,
@@ -368,7 +369,7 @@
       case 'snap': onSnap(m); break;
       case 'snapUrl': onSnapUrl(m); break;
       case 'status': S.status = m; if (m.paused) S.pausedLocally = false; break;
-      case 'queue': S.queue = m.upNext.slice(0, M.MAX_UP_NEXT).map(function (q) { return { id: q.id, title: M.cap(q.title), live: q.live, durationMs: q.durationMs }; }); break;
+      case 'queue': S.queue = m.upNext.slice(0, M.MAX_UP_NEXT).map(function (q) { return { id: q.id, title: M.cap(q.title), live: q.live, durationMs: q.durationMs, site: M.cap(q.site) }; }); break;
       case 'end': onEnd(m); break;
       case 'catalog': onCatalog(m); break;
       default: break;
@@ -447,6 +448,7 @@
     snapTimers = [];
     tileEls = [];
     $('tiles').textContent = '';
+    closePanel(true);   // a Layout, Add a video or tile menu never outlives the tiles (C-B5)
     S.bar = null;
     video.muted = false;   // D-89: mute belongs to the tile with sound; one video plays with sound again
     S.singleMuted = false;
@@ -502,7 +504,8 @@
       if (old && old.itemId === sl.itemId) return;
       delete S.snapUrls[i];
       var t = !rebuilt && tileEls[i];
-      if (t) { t.imgs.forEach(function (img) { cls(img, 'on', false); img.removeAttribute('src'); }); t.since = now(); }
+      // Removing src cancels a frame still loading without a load or error event, so `loading` is cleared here too.
+      if (t) { t.imgs.forEach(function (img) { cls(img, 'on', false); img.removeAttribute('src'); }); t.loading = false; t.since = now(); }
     });
     Object.keys(S.snapUrls).forEach(function (k) { if (!(Number(k) < slots.length)) delete S.snapUrls[k]; });
     S.tileKey = key;
@@ -1231,14 +1234,15 @@
     if (!(dur > 0)) return null;
     var remaining = dur - pTime();
     var lead = next ? clamp(next.startsInS || T.UP_NEXT_S, 1, 60) : T.UP_NEXT_S;
-    if (remaining > lead || remaining <= 0) return null;
+    if (remaining > lead) S.upNextDismissed = null;   // back before it: the end offers the card again
+    if (remaining > lead || remaining <= 0 || S.upNextDismissed === S.playingId) return null;
     var st = pState();
     if (st !== 'PLAYING' && !S.fake) return null;
     var title = next ? next.title : q0.title;
     var metaParts = [];
     if (q0 && (q0.durationMs || q0.live)) metaParts.push(q0.live ? 'LIVE' : fmt(q0.durationMs / 1000));
-    if (q0 && q0.site) metaParts.push(q0.site);
-    return { remaining: remaining, title: title, meta: metaParts.join(' · '), then: S.queue[1] || null, dur: dur };
+    if (q0 && q0.site && !S.hello.discreet) metaParts.push(q0.site);
+    return { remaining: remaining, title: title, meta: metaParts.join(' · '), dur: dur };
   }
 
   function overlayButtons() {
@@ -1351,7 +1355,7 @@
       $('pauseFill').style.width = (dur > 0 ? clamp(pos / dur, 0, 1) * 100 : 0).toFixed(2) + '%';
     }
 
-    // up next (TvUpNext, Q3)
+    // up next (TvUpNext, Q3): a small card at the bottom right with the next title and Play now, no Then list (WT-193)
     var wasUpNext = !$('upnext').hidden;
     show($('upnext'), !!un && !S.starting);
     if (un) {
@@ -1362,8 +1366,6 @@
       setText($('unTitle'), discreet ? 'Next video' : un.title);
       setText($('unMeta'), un.meta);
       show($('unMeta'), !!un.meta);
-      show($('unThen'), !!un.then);
-      if (un.then) { setText($('unThenTitle'), discreet ? 'Next video' : un.then.title); show($('unThenLive'), !!un.then.live); }
       if (!wasUpNext && !S.touch) focusFirst([$('unPlay')]);
     }
     cls($('unCard'), 'focus', document.activeElement === $('unPlay'));
@@ -1979,8 +1981,9 @@
         var target = buttons.indexOf(document.activeElement) >= 0 ? document.activeElement : buttons[0];
         target.click();
       } else if (k === 'back') {
-        if (S.screen === 'end') { send('key', { action: 'back' }); }
-        else if (!$('upnext').hidden) { S.upNextDismissed = S.playingId; }
+        // Q-770 (O54): as Back elsewhere (D-94): it closes what lies over the video, else it offers the exit.
+        if (!$('upnext').hidden) S.upNextDismissed = S.playingId;
+        else backToExit();
       } else moveFocus(k, buttons);
       render();
       return;

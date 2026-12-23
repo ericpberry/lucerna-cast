@@ -12,7 +12,7 @@
 
 :root {
   --bright-mono: #E4E5E7; --quiet-mono: #8D9098;
-  --lamp: #FFB83F; --on-lamp: #111317; --soft-lamp: #322A1D; --live: #FF5A4E; --arc-track: #4A4E57;
+  --lamp: #FFB83F; --on-lamp: #111317; --soft-lamp: #322A1D; --live: #FF5A4E;
   --accent: var(--lamp); --on-accent: var(--on-lamp);   /* the kit's app colour */
   --sub-scale: 1;        /* subtitle size from the phone (S2); --scale, the TV text size (C8), is the kit's */
 }
@@ -41,10 +41,6 @@ body.sub-plain video::cue { background: transparent; text-shadow: 0 0 4px #000, 
 .live-label.scrim, .scrim { background: rgba(0, 0, 0, 0.75); border-radius: 999px; padding: 4px 12px; }
 .live-label i { width: 9px; height: 9px; border-radius: 50%; background: var(--live); animation: livepulse 2s ease-in-out infinite; }
 @keyframes livepulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
-.spin { display: inline-block; border-radius: 50%; border-style: solid; border-color: var(--arc-track); border-top-color: var(--lamp); animation: spin 1s linear infinite; flex: none; }
-.spin.big { width: 44px; height: 44px; border-width: 4px; }
-.spin.small { width: 16px; height: 16px; border-width: 2px; }
-@keyframes spin { to { transform: rotate(360deg); } }
 .pill { position: absolute; display: flex; align-items: center; border-radius: 999px; background: rgba(17, 19, 23, 0.85); }
 .label { font-size: calc(18px * var(--scale)); font-weight: 600; letter-spacing: .1em; text-transform: uppercase; color: var(--secondary); }
 .label.lamp { color: var(--lamp); }
@@ -236,22 +232,22 @@ body.bar-open .tile.video .status { display: none; }   /* the bar shows the time
 .progress-row .mono { font-size: calc(18px * var(--scale)); color: var(--bright-mono); }
 
 /* ---- TvUpNext ------------------------------------------------------------------------------------------------------- */
-.upnext .side-shade { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: linear-gradient(90deg, rgba(0, 0, 0, 0.15) 0%, rgba(0, 0, 0, 0.15) 50%, rgba(17, 19, 23, 0.92) 72%, rgba(17, 19, 23, 0.96) 100%); }
+.upnext .foot-shade { position: absolute; left: 0; top: 0; right: 0; bottom: 0; background: linear-gradient(0deg, rgba(0, 0, 0, 0.72) 0%, rgba(0, 0, 0, 0) 46%); }
 .upnext .now { position: absolute; left: 48px; bottom: 36px; display: flex; flex-direction: column; gap: 6px; }
 .upnext .now .mono { font-size: calc(18px * var(--scale)); color: var(--bright-mono); }
-.upnext .col { position: absolute; top: 40px; right: 48px; width: 340px; display: flex; flex-direction: column; gap: 18px; }
-.upnext .card { display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 16px; background: var(--surface); transition: box-shadow 0.15s ease; }
+/* WT-193 (the design sheet's pick 8 c): a small card at the bottom right, the picture above it clear; no Then list. */
+.upnext .col { position: absolute; bottom: 36px; right: 48px; width: 440px; display: flex; flex-direction: column; }
+.upnext .card { display: grid; grid-template-columns: 128px 1fr; column-gap: 14px; row-gap: 4px; padding: 14px; border-radius: 16px; background: var(--surface); transition: box-shadow 0.15s ease; }
 .upnext .card.focus { box-shadow: inset 0 0 0 2px var(--lamp); }
-.upnext .thumb { height: 132px; }
-.upnext .btn { height: 44px; }
-.upnext .then { display: flex; flex-direction: column; gap: 10px; }
-.then-row { display: flex; align-items: center; gap: 12px; }
-.then-row .mini { width: 64px; height: 36px; border-radius: 6px; background: #2C2638; flex: none; }
-.then-title { font-size: calc(18px * var(--scale)); }
-.live-word { color: var(--live); font-size: calc(18px * var(--scale)); font-weight: 600; }
+.upnext .thumb { grid-column: 1; grid-row: 1 / 4; width: 128px; height: 72px; align-self: start; border-radius: 8px; }
+.upnext .label, .upnext .meta { grid-column: 2; }
+.upnext .card-title { grid-column: 2; font-size: calc(20px * var(--scale)); line-height: calc(24px * var(--scale)); }
+.upnext .btn { grid-column: 1 / 3; height: 44px; margin-top: 8px; }
 
 /* ---- reconnecting banner ------------------------------------------------------------------------------------------ */
-.banner { top: 40px; left: 48px; height: 44px; padding: 0 18px; gap: 10px; font-size: calc(18px * var(--scale)); color: var(--bright-mono); }
+/* The kit's foot bar (FAM-145) along the pill's foot, inset by this pill's own side padding. */
+.banner .vk-bar-foot { left: 18px; right: 18px; }
+.banner { top: 40px; left: 48px; height: 44px; padding: 0 18px; gap: 10px; overflow: hidden; font-size: calc(18px * var(--scale)); color: var(--bright-mono); }
 
 /* ---- TvPhoneLost and "Starting…" ---------------------------------------------------------------------------------- */
 .phonelost .dim, .starting .dim { background: rgba(17, 19, 23, 0.78); }
