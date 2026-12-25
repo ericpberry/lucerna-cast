@@ -386,6 +386,7 @@
     cls(body, 'still', !!m.reducedMotion);
     cls(body, 'discreet', !!m.discreet);
     cls(body, 'sub-plain', !m.subtitleBackground);
+    tellTitle();
     S.updateV = m.v > M.VERSION ? m.v : 0;
     // R-94: the phone knows what this TV is called (Cast doesn't tell a receiver page its own name).
     S.tvName = typeof m.tvName === 'string' ? M.cap(m.tvName) : S.tvName;
@@ -398,6 +399,23 @@
     // lost with the old connection, e.g. a Wi-Fi drop).
     if (S.screen === 'cantplay' && S.lastError) send('error', S.lastError);
     restartSnapTimers();
+  }
+
+  /**
+   * The title other phones, Nest displays and Google's own controls show for this video is the LOAD's, which a change of Discreet
+   * during it left standing (lab, Dec 22): it follows what the phone says now, in the LOAD's own words when discreet.
+   */
+  function tellTitle() {
+    var info = player && S.playingId && player.getMediaInformation ? player.getMediaInformation() : null;
+    if (!info || !info.metadata) return;
+    var it = S.items[S.playingId];
+    var title = S.hello.discreet ? 'Web to TV' : (it && it.title) || '';
+    if (!title || (info.customData && info.customData.itemId !== S.playingId)) return;
+    var site = S.hello.discreet ? '' : it.site || '';
+    if (info.metadata.title === title && (info.metadata.subtitle || '') === site) return;
+    info.metadata.title = title;
+    info.metadata.subtitle = site;
+    player.setMediaInformation(info, true);
   }
 
   function onItem(m) {
@@ -414,6 +432,7 @@
       if (m.live) S.live = true;
       S.overlayUntil = now() + T.OVERLAY_MS;
       applySubtitleOffset();
+      tellTitle();
     }
   }
 
@@ -1273,6 +1292,7 @@
 
     cls(body, 'tiles-on', playing && !!mode);
     show($('exitHint'), t < S.exitUntil);
+    cls(body, 'exit-asked', t < S.exitUntil); // the title stands where these words come: it waits
 
     // buffering (after a short delay, so a quick hiccup doesn't flash)
     var buffering = playing && (st === 'BUFFERING' || S.loading);
