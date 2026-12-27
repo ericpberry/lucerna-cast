@@ -277,7 +277,6 @@ body.exit-asked .ov, body.exit-asked .corner-title { opacity: 0; transition: non
 .endboard .buttons { display: flex; gap: 14px; margin-top: 14px; }
 .endboard .btn.big { height: 52px; padding: 0 26px; font-size: calc(18px * var(--scale)); }
 .endboard .card { display: flex; flex-direction: column; gap: 12px; padding: 16px; border-radius: 16px; background: var(--surface); }
-.endboard .thumb { height: 168px; background: linear-gradient(160deg, #33363D 0%, #2A2D33 60%, #22252B 100%); }
 .endboard .foot-left { left: 64px; }
 
 /* ---- Nest Hub / touch (TvHub): all selectors scoped to body.touch-ui nav.hub -------------------------------------- */

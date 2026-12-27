@@ -56,6 +56,7 @@
     hello: M.decode({ type: 'hello' }),
     helloSeen: false,
     heardOnce: false,       // C4: a phone has spoken since this page (re)loaded
+    unnamed: false,         // the phone was lost: no names until it says them again (WT-269)
     lostSince: 0,           // phone lost since (ms), 0 = not lost: the kit's, mirrored by onPhoneLost (a preview sets it)
     items: {},              // item messages by id
     itemOrder: [],
@@ -84,6 +85,7 @@
     exitUntil: 0,           // D-94: "Press Back again to exit" shows until then; a Back before it closes the page
     hubUntil: 0,
     pausedLocally: false,
+    heldPause: false,       // paused with this TV's remote while no phone was there; kept when its player has run dry
     hidden: false,
     touch: false,           // a touch display (the kit's, from the device's capabilities)
     seq: 0,                 // the last seq this page numbered (outgoing)
@@ -230,15 +232,23 @@
     return w > 0 && h > 0 ? Math.min(w, h) : h;
   }
   function currentItem() { return S.playingId ? S.items[S.playingId] || null : null; }
+  /** Nothing on the TV is named: Discreet casting, or the phone was lost and hasn't said since what may be named (WT-262, WT-269). */
+  function hushed() { return !!(S.hello && S.hello.discreet) || S.unnamed; }
+  function setUnnamed(on) {
+    if (S.unnamed === on) return;
+    S.unnamed = on;
+    cls(body, 'discreet', hushed());
+    tellTitle();
+  }
   function curTitle() {
-    if (S.hello.discreet) return '';
+    if (hushed()) return '';
     var it = currentItem();
     if (it && it.title) return it.title;
     var md = S.media && S.media.metadata;
     return md && typeof md.title === 'string' ? M.cap(md.title) : '';
   }
   function curSite() {
-    if (S.hello.discreet) return '';
+    if (hushed()) return '';
     var it = currentItem();
     if (it && it.site) return it.site;
     var md = S.media && S.media.metadata;
@@ -256,13 +266,28 @@
     return kit ? kit.ask(type, fields) : outgoing(Object.assign({ type: type }, fields || {}));
   }
 
+  /**
+   * Play and Pause are the phone's to do. While no phone is there the page's own player does it, as the kit's pages do
+   * (FAM-222): a Pause at the TV went nowhere, and the video played on. A press that nobody answered before the phone
+   * counted as lost is done then (onPhoneLost). [plays]: Play (true) or Pause (false) was meant, by a key of its own: a
+   * player that ran dry isn't paused, and Play on it is no Pause.
+   */
+  function askToggle(plays) {
+    var pauses = plays === undefined ? !(kit && kit.S.paused) : !plays;
+    if (kit && kit.S.lostSince) { if (!!kit.S.paused !== pauses) kit.ask('toggle'); S.pausedLocally = S.heldPause = !!kit.S.paused; sendState(false); return; }
+    if (kit) kit.S.askedToPause = pauses;
+    if (plays) S.heldPause = false;
+    send('key', { action: 'toggle' });
+  }
+
   function stateFields() {
     var st = pState();
     var b = behindLive();
     return {
       itemId: S.playingId, positionMs: Math.max(0, Math.round(pTime() * 1000)), playing: st === 'PLAYING',
       buffering: st === 'BUFFERING' || S.loading, behindLiveS: b === null || b === undefined ? null : Math.round(b * 10) / 10,
-      snapTransport: S.snapTransport, hidden: S.hidden, videoHeight: videoHeight() || null
+      snapTransport: S.snapTransport, hidden: S.hidden, videoHeight: videoHeight() || null,
+      paused: st === 'PAUSED' || !!S.heldPause
     };
   }
   /** `state` every 5 s and whenever something but the clock changed. */
@@ -272,7 +297,7 @@
       var r = Math.round(f.behindLiveS);
       S.liveBase = Math.min(S.liveBase === null ? r : S.liveBase, r, T.MAX_LIVE_BASE_S);
     }
-    var key = [f.itemId, f.playing, f.buffering, f.snapTransport, f.hidden].join('|');
+    var key = [f.itemId, f.playing, f.buffering, f.snapTransport, f.hidden, f.paused].join('|');
     if (!force && key === S.lastStateKey) return;
     S.lastStateKey = key;
     send('state', f);
@@ -384,7 +409,8 @@
     document.documentElement.style.setProperty('--scale', String(scale));
     document.documentElement.style.setProperty('--sub-scale', String(clamp(m.subtitleScale || 1, 0.5, 2)));
     cls(body, 'still', !!m.reducedMotion);
-    cls(body, 'discreet', !!m.discreet);
+    cls(body, 'discreet', hushed());
+    if (m.discreet) unnameEnd();   // also how a page burned after its video ended is told
     cls(body, 'sub-plain', !m.subtitleBackground);
     tellTitle();
     S.updateV = m.v > M.VERSION ? m.v : 0;
@@ -409,9 +435,9 @@
     var info = player && S.playingId && player.getMediaInformation ? player.getMediaInformation() : null;
     if (!info || !info.metadata) return;
     var it = S.items[S.playingId];
-    var title = S.hello.discreet ? 'Web to TV' : (it && it.title) || '';
+    var title = hushed() ? 'Web to TV' : (it && it.title) || '';
     if (!title || (info.customData && info.customData.itemId !== S.playingId)) return;
-    var site = S.hello.discreet ? '' : it.site || '';
+    var site = hushed() ? '' : it.site || '';
     if (info.metadata.title === title && (info.metadata.subtitle || '') === site) return;
     info.metadata.title = title;
     info.metadata.subtitle = site;
@@ -419,6 +445,7 @@
   }
 
   function onItem(m) {
+    if (m.id === S.playingId) setUnnamed(false);
     var it = {
       id: m.id, title: M.cap(m.title), site: M.cap(m.site), live: m.live, durationMs: m.durationMs,
       thumb: typeof m.thumb === 'string' && /^https?:/i.test(m.thumb) ? m.thumb : null,
@@ -436,9 +463,13 @@
     }
   }
 
+  /** WT-262: the end page's card goes for good: its page was burned, the cast is discreet, or the phone can't be heard. */
+  function unnameEnd() { if (S.end) { S.end.title = ''; S.end.site = ''; S.end.durationMs = null; S.end.live = false; } }
+
   function onEnd(m) {
-    var it = currentItem();
-    S.end = { played: m.played, title: it ? it.title : curTitle(), site: it ? it.site : curSite(), durationMs: it ? it.durationMs : null, thumb: it ? it.thumb : null, live: S.live };
+    // WT-262: only the phone knows what was burned, so only it says what may stand here; without its word nothing is named.
+    var a = m.again && !hushed() && !S.lostSince ? m.again : null;
+    S.end = { played: m.played, title: a ? M.cap(a.title) : '', site: a ? M.cap(a.site) : '', durationMs: a ? a.durationMs : null, live: !!a && a.live };
     S.starting = null;
     S.endSince = now();
     setScreen('end');
@@ -493,6 +524,7 @@
 
   function onTiles(m) {
     var filled = m.slots.filter(function (s) { return s && s.itemId; }).length;
+    if (filled > 1) setUnnamed(false);
     if (m.mode === 'single' || filled < 2 && m.mode !== 'phoneCombines') { if (S.tiles) { resetTiles(); render(); } return; }
     // D-101: a phone that sends rects places every tile itself; its crops already hold the zoom (never zoomed twice).
     var placed = m.slots.some(function (s) { return !!s.rect; });
@@ -735,8 +767,8 @@
       if (capOn) {
         t.cap.style.left = r.x + 'px'; t.cap.style.top = (r.y + r.h + 8) + 'px'; t.cap.style.width = r.w + 'px';
         var ci = slot.itemId ? S.items[slot.itemId] : null;
-        setText(t.cap.querySelector('.ct'), S.hello.discreet ? '' : slot.title || '');
-        setText(t.cap.querySelector('.cs'), S.hello.discreet ? '' : slot.site || (ci && ci.site) || '');
+        setText(t.cap.querySelector('.ct'), hushed() ? '' : slot.title || '');
+        setText(t.cap.querySelector('.cs'), hushed() ? '' : slot.site || (ci && ci.site) || '');
       }
     });
     if (hadFocus || !box.contains(document.activeElement)) focusTileButton(S.tiles.focused);
@@ -747,7 +779,7 @@
     var cap = $('tiles').querySelector('.pip-cap'), pr = panelRect();
     if (!cap) return;
     var i = tileEls.map(function (t) { return t.btn; }).indexOf(document.activeElement);
-    var on = !!pr && navOn() && i >= 0 && i !== S.tiles.audio && !S.hello.discreet && !!(S.tiles.slots[i] && S.tiles.slots[i].title);
+    var on = !!pr && navOn() && i >= 0 && i !== S.tiles.audio && !hushed() && !!(S.tiles.slots[i] && S.tiles.slots[i].title);
     show(cap, on);
     if (!on) return;
     setText(cap, S.tiles.slots[i].title);
@@ -770,7 +802,7 @@
     var fps = snapFps();
     tileEls.forEach(function (t, i) {
       var slot = t.slot;
-      var title = S.hello.discreet ? '' : slot.title;
+      var title = hushed() ? '' : slot.title;
       // D-96: one label for every tile, as on the TV app and the phone: a name pill, Lamp with the speaker on the tile with
       // sound (the big title card is gone).
       var showInfo = false;
@@ -788,10 +820,10 @@
       setText(t.info.querySelector('.t-title'), title || (t.isVideo ? curTitle() : ''));
       var subParts = [];
       var slotItem = slot.itemId ? S.items[slot.itemId] : null;
-      if (showInfo && slotItem && slotItem.site && !S.hello.discreet) subParts.push(slotItem.site);
+      if (showInfo && slotItem && slotItem.site && !hushed()) subParts.push(slotItem.site);
       if (S.tiles.audio === i) subParts.push(S.tiles.muted ? 'muted' : 'sound on');
       setText(t.info.querySelector('.t-sub'), subParts.join(' · '));
-      var nameText = title || (sound && t.isVideo && !S.hello.discreet ? curTitle() : '');
+      var nameText = title || (sound && t.isVideo && !hushed() ? curTitle() : '');
       show(t.name, !!nameText);
       setText(t.name.querySelector('.nt'), nameText);
       var snap = mode === 'focus' && !t.isVideo && !!(slot.itemId || slot.color);
@@ -1032,7 +1064,7 @@
     var Msgs = cast.framework.messages;
     S.starting = null; clearTimeout(startTimer);
     S.end = null; S.cant = null; S.liveIdle = false; S.lastError = null;
-    S.loading = true;
+    S.loading = true; S.heldPause = false;
     if (id !== S.mutedFor) { S.mutedFor = id; S.singleMuted = false; if (!S.tiles) video.muted = false; }   // D-140: a new video starts with sound
     cls(body, 'fresh', true); // C-B5/C-B16: the last frame of what played before never shows as this one's first
     S.pendingId = id;
@@ -1098,6 +1130,7 @@
     // WT-176: any load starts the video (again): its end is reported again. Play at the end loads the same video from
     // the start (W-B9, Q-560 A's Replay); remembering its first end kept the second from the phone.
     S.endedFor = null;
+    setUnnamed(false); // a LOAD is the phone's own word
     if (id && id !== S.playingId) {
       S.playingId = id;
       S.upNextShownFor = null;
@@ -1173,7 +1206,7 @@
     send('error', S.lastError);
     var it = id ? S.items[id] : null;
     var md = S.media && S.media.metadata;
-    var title = S.hello.discreet ? '' : (it && it.title) || (md && md.title ? M.cap(md.title) : '');
+    var title = hushed() ? '' : (it && it.title) || (md && md.title ? M.cap(md.title) : '');
     S.cant = { title: title, detail: head ? '' : [fam, playsLine()].filter(Boolean).join(' · '), head: head || null, sub: sub || null };
     setScreen('cantplay');
     render();
@@ -1260,7 +1293,7 @@
     var title = next ? next.title : q0.title;
     var metaParts = [];
     if (q0 && (q0.durationMs || q0.live)) metaParts.push(q0.live ? 'LIVE' : fmt(q0.durationMs / 1000));
-    if (q0 && q0.site && !S.hello.discreet) metaParts.push(q0.site);
+    if (q0 && q0.site && !hushed()) metaParts.push(q0.site);
     return { remaining: remaining, title: title, meta: metaParts.join(' · '), dur: dur };
   }
 
@@ -1282,7 +1315,7 @@
     var live = S.live;
     var title = curTitle(), site = curSite();
     var it = currentItem();
-    var discreet = !!S.hello.discreet;
+    var discreet = !!hushed();
     var mode = tilesMode();
 
     // R-67: the end-of-queue board goes back to idle for good after REST_MS (the phone offers what's next).
@@ -1395,7 +1428,6 @@
 
     // phone lost (TvPhoneLost). R-89: "Trying for 0:24" counts up; after a minute, what to do on the phone.
     show($('phonelost'), lost && !S.starting);
-    setText($('lostKept'), title ? 'Your place is kept · ' + title : 'Your place is kept');
     setText($('lostTimer'), 'Trying for ' + fmt(lostForMs / 1000));
     setText($('lostHelp'), lostForMs >= T.LOST_HELP_MS
       ? 'Open Web to TV on your phone to pick up again. It needs the same Wi-Fi as this TV.'
@@ -1425,9 +1457,7 @@
       if (S.end.live) em.push('LIVE'); else if (S.end.durationMs) em.push(fmt(S.end.durationMs / 1000));
       if (S.end.site && !discreet) em.push(S.end.site);
       setText($('endMeta'), em.join(' · '));
-      show($('endCard'), !!(S.end.title || em.length) && !discreet);
-      var img = $('endThumb').querySelector('img');
-      if (S.end.thumb && !discreet) { if (img.getAttribute('src') !== S.end.thumb) img.src = S.end.thumb; img.hidden = false; } else img.hidden = true;
+      show($('endCard'), !!S.end.title && !discreet);
       // R-67: no "5 videos played" on a shared screen; just which TV this is.
       setText($('endFoot'), S.tvName);
     }
@@ -1487,10 +1517,10 @@
     var lineup = isLineup();
     var slot = single ? null : barSlot();
     var live = single ? !!S.live : !!(slot && slot.live);
-    setText($('barTitle'), S.hello.discreet ? '' : (slot && slot.title) || curTitle());
+    setText($('barTitle'), hushed() ? '' : (slot && slot.title) || curTitle());
     var n = single ? 0 : S.tiles.slots.filter(function (x) { return !!x.itemId; }).length;
     var bigItem = !single && slot && slot.itemId ? S.items[slot.itemId] : null;
-    setText($('barSite'), S.hello.discreet ? '' : single ? curSite() || '' : lineup ? [bigItem && bigItem.site, 'Lineup of ' + n].filter(Boolean).join(' · ') : n > 1 ? n + ' videos' : '');
+    setText($('barSite'), hushed() ? '' : single ? curSite() || '' : lineup ? [bigItem && bigItem.site, 'Lineup of ' + n].filter(Boolean).join(' · ') : n > 1 ? n + ' videos' : '');
     var it = single ? currentItem() : null;
     show($('barPrev'), single && !!(it && it.index > 1));
     show($('barMute'), true);   // D-140 (ui-tv-bar-vs-page): Mute always, as the TV app's bar
@@ -1562,7 +1592,7 @@
       if (k === 'left' || k === 'right') send('key', { action: 'seekBy', n: k === 'left' ? -10 : 10 });
       else if (k === 'down') focusFirst([S.bar.last && S.bar.last.offsetParent !== null ? S.bar.last : $('barToggle')]);
       else if (k === 'up') closeBar();
-      else if (k === 'ok') send('key', { action: 'toggle' });
+      else if (k === 'ok') askToggle();
       return;
     }
     var i = list.indexOf(cur);
@@ -1881,7 +1911,7 @@
       });
     } else if (p.kind === 'tile') {
       var slot = S.tiles.slots[p.tile];
-      setText($('tpTitle'), S.hello.discreet ? 'This tile' : slot.title || 'This tile');
+      setText($('tpTitle'), hushed() ? 'This tile' : slot.title || 'This tile');
       setText($('tpSub'), 'Back closes');
       var last = S.tiles.slots.length - 1;
       if (p.tile > 0) row.appendChild(tchip('Move earlier', 'move:-1', false, function () { send('tileCmd', { action: 'move', n: p.tile, to: p.tile - 1 }); closePanel(); }));
@@ -1980,20 +2010,31 @@
 
   // The kit names the remote's keys and lets one action through per press, at most every 0.7 s, repeats dropped (Spool
   // D-113); this page acts on the names. D-89: Left/Right held on the bar's timeline keep seeking at that same rate
-  // (allowRepeat). This page's remote Play and Pause keys toggle, as they always have here.
+  // (allowRepeat). A remote's own Play key only plays and its Pause key only pauses (WT-252, as the sisters' pages).
   /** The kit's allowRepeat: only Left/Right on the timeline. */
   function scrubRepeat(k) { return !!S.bar && document.activeElement === $('barScrub') && (k === 'left' || k === 'right'); }
   /** D-89: any key press keeps the bar up, even one the throttle drops. */
   document.addEventListener('keydown', function (e) { if (S.bar && window.VediKit.keyName(e)) S.bar.until = now() + BAR_HIDE_MS; }, true);
 
   function onKey(k, e) {
-    if (k === 'play' || k === 'pause') k = 'playpause';
+    var plays;   // a Play or Pause key of its own: which one
+    if (k === 'play' || k === 'pause') {
+      plays = k === 'play';
+      var still = pState() === 'PAUSED' || S.heldPause;
+      if (k === 'pause' ? still || S.screen === 'end' : !still && (pState() === 'PLAYING' || pState() === 'BUFFERING')) return;
+      // Stopped, as it failed or ran dry: a toggle would have the phone load it again. Kept, should the phone be on its way out.
+      if (!plays && pState() === 'IDLE' && !S.loading && !(kit && kit.S.lostSince)) {
+        if (S.screen !== 'idle') { S.heldPause = true; if (kit) kit.S.askedToPause = true; sendState(false); }
+        return;
+      }
+      k = 'playpause';
+    }
     var t = now();
     S.lastAction = k;
     S.overlayUntil = t + T.OVERLAY_MS;
     if (S.starting) { render(); return; }   // the phone is preparing; repeats are ignored (D-115)
     if (S.panel) { if (S.bar) S.bar.until = t + BAR_HIDE_MS; panelKey(k); render(); return; }
-    if (k === 'playpause') { send('key', { action: 'toggle' }); render(); return; }
+    if (k === 'playpause') { askToggle(plays); render(); return; }
     if (k === 'next' || k === 'previous') { send('key', { action: k }); render(); return; }
     var buttons = overlayButtons();
     if (buttons.length) {
@@ -2013,7 +2054,7 @@
       // D-99: a Lineup plays like one video: OK pauses and shows the bar, Down shows it, Left/Right skip 10 s on the line.
       if (k === 'rewind' || k === 'forward') { send('key', { action: 'seekBy', n: k === 'rewind' ? -10 : 10 }); render(); return; }
       if (S.bar) { barKey(k); render(); return; }
-      if (k === 'ok') { send('key', { action: 'toggle' }); openBar(-2); }
+      if (k === 'ok') { askToggle(); openBar(-2); }
       else if (k === 'down') openBar(-2);
       else if (k === 'left' || k === 'right') { openBar(-2); focusFirst([$('barScrub')]); send('key', { action: 'seekBy', n: k === 'left' ? -10 : 10 }); }
       else if (k === 'back') backToExit();
@@ -2051,7 +2092,7 @@
       // the progress line and skip 10 s. Previous/next are the remote's media keys and the bar's Next.
       if (k === 'rewind' || k === 'forward') { send('key', { action: 'seekBy', n: k === 'rewind' ? -10 : 10 }); render(); return; }
       if (S.bar && !S.touch) { barKey(k); render(); return; }
-      if (k === 'ok') { send('key', { action: 'toggle' }); openBar(-1); }
+      if (k === 'ok') { askToggle(); openBar(-1); }
       else if (k === 'down') openBar(-1);
       else if (k === 'left' || k === 'right') { openBar(-1); focusFirst([$('barScrub')]); send('key', { action: 'seekBy', n: k === 'left' ? -10 : 10 }); }
       // A tile filling the screen goes back to the grid (the phone knows; its tiles answer clears the hint).
@@ -2076,9 +2117,9 @@
   // On-screen buttons (remote OK, or a tap on a touch display)
   $('unPlay').addEventListener('click', function () {
     var un = upNextInfo();
-    requestStart('next', un && !S.hello.discreet ? un.title : '');
+    requestStart('next', un && !hushed() ? un.title : '');
   });
-  $('endAgain').addEventListener('click', function () { requestStart('previous', S.end && !S.hello.discreet ? S.end.title : ''); });
+  $('endAgain').addEventListener('click', function () { requestStart('previous', S.end && !hushed() ? S.end.title : ''); });
   $('endStart').addEventListener('click', function () { send('key', { action: 'back' }); S.end = null; setScreen('idle'); render(); });
   $('hubTiles').addEventListener('click', function () {
     if (tilesMode()) send('key', { action: 'back' });
@@ -2092,7 +2133,7 @@
   });
   $('hubNext').addEventListener('click', function () { send('key', { action: 'next' }); });
   // D-89: the tiles' control bar; each button is one key to the phone, which answers with tiles and the session.
-  $('barToggle').addEventListener('click', function () { send('key', { action: 'toggle' }); });
+  $('barToggle').addEventListener('click', function () { askToggle(); });
   $('barJump').addEventListener('click', function () { send('key', { action: 'jumpLive' }); });
   $('barNext').addEventListener('click', function () { send('key', { action: 'next' }); });
   $('barPrev').addEventListener('click', function () { send('key', { action: 'previous' }); });
@@ -2136,12 +2177,19 @@
       }
     } else S.stall.stuckMs = 0;
     if (S.screen === 'play' && video.textTracks && video.textTracks.length) applySubtitleOffset();
+    // The kit calls a phone lost only while a video is up; on the end page its silence takes the card (WT-262).
+    if (S.end && S.end.title && kit && kit.S.lastHeard && now() - kit.S.lastHeard > KT.PHONE_LOST_MS) unnameEnd();
     render();
   }
 
   /** The kit's onPhoneLost: the phone stopped answering for 15 s, or dropped off the session, while a video was up. */
   function onPhoneLost(on) {
     S.lostSince = on ? (kit && kit.S.lostSince) || now() : 0;
+    if (on) { unnameEnd(); setUnnamed(true); }
+    // Back: it is asked what this is called; its answer (an item, or everything after caps) names it again.
+    else if (S.unnamed) { if (S.tiles) sendCaps(); else if (S.playingId) send('want', { itemId: S.playingId }); }
+    // The kit pauses or plays right after this what was asked and never answered.
+    if (on && kit && kit.S.askedToPause !== null) S.pausedLocally = S.heldPause = !!kit.S.askedToPause;
     render();
   }
 
@@ -2182,7 +2230,7 @@
     });
     [Ev.PLAYING, Ev.PAUSE, Ev.BUFFERING, Ev.SEEKED].forEach(function (ev) {
       player.addEventListener(ev, function () {
-        if (ev === Ev.PLAYING) { S.liveIdle = false; S.loading = false; cls(body, 'fresh', false); S.overlayUntil = Math.max(S.overlayUntil, now() + 2500); }
+        if (ev === Ev.PLAYING) { S.heldPause = false; S.liveIdle = false; S.loading = false; cls(body, 'fresh', false); S.overlayUntil = Math.max(S.overlayUntil, now() + 2500); }
         render();
         sendState(false);
       });
@@ -2293,7 +2341,7 @@
         setScreen('play'); break;
       case 'end':
         S.tvName = 'Living Room TV';
-        S.end = { played: 5, title: 'The Long Coast, episode 5', site: 'longcoast.example', durationMs: 3150000, thumb: null, live: false };
+        S.end = { played: 5, title: 'The Long Coast, episode 5', site: 'longcoast.example', durationMs: 3150000, live: false };
         S.endSince = now(); setScreen('end'); break;
       case 'discreet':
         S.hello.discreet = true; cls(body, 'discreet', true);
@@ -2306,7 +2354,7 @@
         setScreen('cantplay'); break;
       case 'phonelost':
         item('q:mile20', 'Mile 20 camera', 'runnerstv.example', true);
-        S.lostSince = 1; S.fake.lostFor = 24; bg = greenBg; setScreen('play'); break;
+        S.lostSince = 1; S.unnamed = true; S.fake.lostFor = 24; bg = greenBg; setScreen('play'); break;
       case 'hub':
         item('q:mile20', 'Mile 20 camera', 'runnerstv.example', true, null, { index: 1, count: 4 });
         S.fake.behind = 8; S.fake.frac = 0.96; bg = greenBg; setScreen('play'); break;
